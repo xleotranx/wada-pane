@@ -163,6 +163,20 @@ wada_status snap_layout_update_zone(snap_layout *layout, int index, const snap_z
 wada_status snap_layout_remove_zone(snap_layout *layout, int index, wada_err *err);
 bool snap_layout_find_free_zone(const snap_layout *layout, snap_zone *out_zone);
 
+/* The tray as one ordered list.
+ *
+ * snap_tray_ids flattens stacks into the order the tray shows them: front of
+ * stack 0, then the rest of stack 0, then stack 1, and so on. Ids that no
+ * longer resolve are skipped and a layout repeated across stacks appears once.
+ * Writes at most `cap` ids and returns how many it wrote.
+ *
+ * snap_tray_set_ids replaces the tray with one single-item stack per id, in
+ * order. It validates first, so a rejected list leaves `cfg` untouched. */
+int snap_tray_ids(const snap_tray_config *cfg, const snap_layout_set *layouts,
+                  char ids[][SNAP_MAX_ID_BYTES], int cap);
+wada_status snap_tray_set_ids(snap_tray_config *cfg, const snap_layout_set *layouts,
+                              char ids[][SNAP_MAX_ID_BYTES], int count, wada_err *err);
+
 /* Tray stack editing helpers */
 wada_status snap_tray_stack_add_layout(snap_tray_config *cfg, int stack_idx, const char *layout_id,
                                        const snap_layout_set *layouts, wada_err *err);

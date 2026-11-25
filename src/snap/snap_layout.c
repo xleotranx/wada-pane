@@ -402,6 +402,60 @@ wada_status snap_tray_stack_promote_item(snap_tray_config *cfg, int stack_idx, i
     return WADA_OK;
 }
 
+int snap_tray_ids(const snap_tray_config *cfg, const snap_layout_set *layouts,
+                  char ids[][SNAP_MAX_ID_BYTES], int cap) {
+    if (!cfg || !layouts || !ids || cap <= 0) return 0;
+    int n = 0;
+    for (int s = 0; s < cfg->stack_count && n < cap; s++) {
+        for (int k = 0; k < cfg->stacks[s].count && n < cap; k++) {
+            const char *id = cfg->stacks[s].layout_ids[k];
+            if (snap_layout_find(layouts, id) < 0) continue;
+            bool seen = false;
+            for (int i = 0; i < n; i++) {
+                if (strcmp(ids[i], id) == 0) { seen = true; break; }
+            }
+            if (seen) continue;
+            copy_str(ids[n], SNAP_MAX_ID_BYTES, id);
+            n++;
+        }
+    }
+    return n;
+}
+
+wada_status snap_tray_set_ids(snap_tray_config *cfg, const snap_layout_set *layouts,
+                              char ids[][SNAP_MAX_ID_BYTES], int count, wada_err *err) {
+    if (!cfg || !layouts || !ids) return wada_err_set(err, WADA_ERR_INVALID, "tray_set_ids args");
+    if (count < 0 || count > SNAP_MAX_STACKS) {
+        return wada_err_set(err, WADA_ERR_INVALID, "tray list holds %d layouts, max %d",
+                            count, SNAP_MAX_STACKS);
+    }
+    for (int i = 0; i < count; i++) {
+        if (snap_layout_find(layouts, ids[i]) < 0) {
+            return wada_err_set(err, WADA_ERR_NOT_FOUND, "tray list names unknown layout %s", ids[i]);
+        }
+        for (int j = 0; j < i; j++) {
+            if (strcmp(ids[i], ids[j]) == 0) {
+                return wada_err_set(err, WADA_ERR_EXISTS, "tray list repeats %s", ids[i]);
+            }
+        }
+    }
+
+    snap_tray_config next = *cfg;
+    next.stack_count = count;
+    for (int i = 0; i < count; i++) {
+        next.stacks[i].count = 1;
+        copy_str(next.stacks[i].layout_ids[0], SNAP_MAX_ID_BYTES, ids[i]);
+    }
+    int visible = count > 0 ? count : 1;
+    if (visible > 8) visible = 8;
+    next.visible_stacks = visible;
+
+    wada_status st = snap_tray_config_validate(&next, layouts, err);
+    if (st != WADA_OK) return st;
+    *cfg = next;
+    return WADA_OK;
+}
+
 bool snap_rect_contains(snap_rect r, snap_point pt) {
     return pt.x >= r.x && pt.x < (r.x + r.w) && pt.y >= r.y && pt.y < (r.y + r.h);
 }

@@ -149,11 +149,98 @@ static void test_free_zone_and_stack_editing(void) {
     assert(snap_tray_stack_remove_item(&tray, 0, 0, NULL) != WADA_OK);
 }
 
+static void test_tray_flatten_and_round_trip(void) {
+    snap_layout_set set;
+    snap_layout_set_init_defaults(&set);
+
+    snap_layout custom;
+    memset(&custom, 0, sizeof custom);
+    snprintf(custom.id, sizeof custom.id, "custom.third");
+    snprintf(custom.name, sizeof custom.name, "Third");
+    custom.zone_count = 3;
+    custom.zones[0] = (snap_zone){"a", 0, 0, 4, 12};
+    custom.zones[1] = (snap_zone){"b", 4, 0, 4, 12};
+    custom.zones[2] = (snap_zone){"c", 8, 0, 4, 12};
+    assert(snap_layout_set_upsert(&set, &custom, NULL) == WADA_OK);
+
+    /* Order runs stack by stack, and a layout repeated across stacks appears once. */
+    snap_tray_config tray;
+    snap_tray_config_init_defaults(&tray);
+    tray.stacks[0].count = 2;
+    snprintf(tray.stacks[0].layout_ids[0], SNAP_MAX_ID_BYTES, "%s", SNAP_BUILTIN_SPLIT_ID);
+    snprintf(tray.stacks[0].layout_ids[1], SNAP_MAX_ID_BYTES, "%s", SNAP_BUILTIN_FILL_ID);
+    tray.stacks[1].count = 1;
+    snprintf(tray.stacks[1].layout_ids[0], SNAP_MAX_ID_BYTES, "custom.third");
+    tray.stacks[2].count = 1;
+    snprintf(tray.stacks[2].layout_ids[0], SNAP_MAX_ID_BYTES, "%s", SNAP_BUILTIN_FILL_ID);
+    tray.stack_count = 3;
+
+    char ids[SNAP_MAX_STACKS][SNAP_MAX_ID_BYTES];
+    int n = snap_tray_ids(&tray, &set, ids, SNAP_MAX_STACKS);
+    assert(n == 3);
+    assert(strcmp(ids[0], SNAP_BUILTIN_SPLIT_ID) == 0);
+    assert(strcmp(ids[1], SNAP_BUILTIN_FILL_ID) == 0);
+    assert(strcmp(ids[2], "custom.third") == 0);
+
+    /* An id that no longer resolves is skipped, not listed. */
+    snprintf(tray.stacks[0].layout_ids[0], SNAP_MAX_ID_BYTES, "gone.missing");
+    n = snap_tray_ids(&tray, &set, ids, SNAP_MAX_STACKS);
+    assert(n == 2);
+    assert(strcmp(ids[0], SNAP_BUILTIN_FILL_ID) == 0);
+
+    /* cap is respected */
+    n = snap_tray_ids(&tray, &set, ids, 1);
+    assert(n == 1);
+
+    /* A flat list round-trips: one single-item stack each, in order. */
+    char want[SNAP_MAX_STACKS][SNAP_MAX_ID_BYTES];
+    snprintf(want[0], SNAP_MAX_ID_BYTES, "custom.third");
+    snprintf(want[1], SNAP_MAX_ID_BYTES, "%s", SNAP_BUILTIN_FILL_ID);
+    snap_tray_config flat;
+    snap_tray_config_init_defaults(&flat);
+    assert(snap_tray_set_ids(&flat, &set, want, 2, NULL) == WADA_OK);
+    assert(flat.stack_count == 2);
+    assert(flat.stacks[0].count == 1);
+    assert(flat.stacks[1].count == 1);
+    assert(flat.visible_stacks == 2);
+    assert(snap_tray_config_validate(&flat, &set, NULL) == WADA_OK);
+
+    char back[SNAP_MAX_STACKS][SNAP_MAX_ID_BYTES];
+    int m = snap_tray_ids(&flat, &set, back, SNAP_MAX_STACKS);
+    assert(m == 2);
+    assert(strcmp(back[0], want[0]) == 0);
+    assert(strcmp(back[1], want[1]) == 0);
+
+    /* An empty tray is legal and still validates. */
+    assert(snap_tray_set_ids(&flat, &set, want, 0, NULL) == WADA_OK);
+    assert(flat.stack_count == 0);
+    assert(flat.visible_stacks == 1);
+    assert(snap_tray_config_validate(&flat, &set, NULL) == WADA_OK);
+
+    /* A rejected list leaves the tray exactly as it was. */
+    snap_tray_config before = flat;
+    char bad[SNAP_MAX_STACKS][SNAP_MAX_ID_BYTES];
+    snprintf(bad[0], SNAP_MAX_ID_BYTES, "%s", SNAP_BUILTIN_FILL_ID);
+    snprintf(bad[1], SNAP_MAX_ID_BYTES, "%s", SNAP_BUILTIN_FILL_ID);
+    assert(snap_tray_set_ids(&flat, &set, bad, 2, NULL) != WADA_OK);
+    assert(memcmp(&flat, &before, sizeof flat) == 0);
+
+    snprintf(bad[0], SNAP_MAX_ID_BYTES, "nope.none");
+    assert(snap_tray_set_ids(&flat, &set, bad, 1, NULL) != WADA_OK);
+    assert(memcmp(&flat, &before, sizeof flat) == 0);
+
+    /* More ids than the tray can hold is rejected. */
+    char many[SNAP_MAX_STACKS + 1][SNAP_MAX_ID_BYTES];
+    memset(many, 0, sizeof many);
+    assert(snap_tray_set_ids(&flat, &set, many, SNAP_MAX_STACKS + 1, NULL) != WADA_OK);
+}
+
 int main(void) {
     test_builtins_and_validation();
     test_odd_display_and_negative_origins();
     test_tray_geometry_and_delete_cleanup();
     test_free_zone_and_stack_editing();
+    test_tray_flatten_and_round_trip();
     printf("snap_layout_tests: OK\n");
     return 0;
 }
