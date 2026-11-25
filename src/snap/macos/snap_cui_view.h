@@ -7,7 +7,7 @@
 
 typedef void (*snap_cui_compose_fn)(cui_ctx *ui, void *user);
 
-@interface SnapCuiView : NSView
+@interface SnapCuiView : NSView <NSTextInputClient>
 - (instancetype)initWithFrame:(NSRect)frame
                    lightTheme:(BOOL)lightTheme
                     composeFn:(snap_cui_compose_fn)composeFn

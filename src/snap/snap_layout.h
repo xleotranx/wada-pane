@@ -161,6 +161,13 @@ wada_status snap_layout_set_delete(snap_layout_set *set, snap_tray_config *tray,
 wada_status snap_layout_add_zone(snap_layout *layout, const snap_zone *zone, wada_err *err);
 wada_status snap_layout_update_zone(snap_layout *layout, int index, const snap_zone *zone, wada_err *err);
 wada_status snap_layout_remove_zone(snap_layout *layout, int index, wada_err *err);
+bool snap_layout_find_free_zone(const snap_layout *layout, snap_zone *out_zone);
+
+/* Tray stack editing helpers */
+wada_status snap_tray_stack_add_layout(snap_tray_config *cfg, int stack_idx, const char *layout_id,
+                                       const snap_layout_set *layouts, wada_err *err);
+wada_status snap_tray_stack_remove_item(snap_tray_config *cfg, int stack_idx, int slot_idx, wada_err *err);
+wada_status snap_tray_stack_promote_item(snap_tray_config *cfg, int stack_idx, int slot_idx, wada_err *err);
 
 /* Coordinate & geometry helpers */
 bool snap_rect_contains(snap_rect r, snap_point pt);

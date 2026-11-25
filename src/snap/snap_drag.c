@@ -119,10 +119,12 @@ bool snap_drag_window_sample(snap_drag_state *sm,
     double dw = fabs(current_frame.w - sm->initial_window_frame.w);
     double dh = fabs(current_frame.h - sm->initial_window_frame.h);
 
-    /* Gate out content drags (window didn't move) and window resizes (size changed). */
+    /* Gate out window resizes (size changed): disarm immediately so caller stops polling AX. */
     if (dw > sm->cfg.size_tolerance_pt || dh > sm->cfg.size_tolerance_pt) {
-        return false;
+        snap_drag_cancel(sm);
+        return true;
     }
+    /* Gate out clicks and content drags (pointer or window didn't move enough). */
     if (ptr_dist < sm->cfg.pointer_threshold_pt || win_dist < sm->cfg.window_threshold_pt) {
         return false;
     }

@@ -41,6 +41,7 @@ typedef struct snap_settings_ui_state {
 
     int hover_zone_idx;
     int hover_edges;
+    int tray_add_layout_idx;
 
     char rename_buf[SNAP_MAX_NAME_BYTES];
     char rename_for_id[SNAP_MAX_ID_BYTES];
@@ -140,6 +141,50 @@ static void sync_rename_buffer(snap_settings_ui_state *s, const snap_layout *lay
         snprintf(s->rename_for_id, sizeof s->rename_for_id, "%s", lay->id);
         snprintf(s->rename_buf, sizeof s->rename_buf, "%s", lay->name);
     }
+}
+
+static const snap_layout *ensure_editable_layout(snap_settings_ui_state *s,
+                                                 const snap_storage_snapshot **snap_io,
+                                                 const snap_layout *cur) {
+    if (!cur || !cur->builtin) return cur;
+    char copyName[SNAP_MAX_NAME_BYTES];
+    snprintf(copyName, sizeof copyName, "%s Custom", cur->name);
+    wada_err dupErr;
+    wada_err_clear(&dupErr);
+    if ([s->agent duplicateLayout:cur->id newName:copyName errorOut:&dupErr]) {
+        const snap_storage_snapshot *nextSnap = [s->agent snapshot];
+        if (snap_io) *snap_io = nextSnap;
+        s->selected_layout_idx = nextSnap->layouts.count - 1;
+        cur = &nextSnap->layouts.items[s->selected_layout_idx];
+        sync_rename_buffer(s, cur);
+        s->error_banner[0] = '\0';
+        return cur;
+    }
+    snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_err_msg(&dupErr));
+    return cur;
+}
+
+static void apply_canvas_cursor(int hover_zone, int hover_edges, snap_grid_drag_mode drag_mode, int drag_edges) {
+    int edges = (drag_mode == SNAP_GRID_DRAG_RESIZE) ? drag_edges : hover_edges;
+    bool on_zone = (drag_mode != SNAP_GRID_DRAG_NONE) || (hover_zone >= 0);
+    if (!on_zone) {
+        [[NSCursor arrowCursor] set];
+        return;
+    }
+    if (drag_mode == SNAP_GRID_DRAG_MOVE) {
+        [[NSCursor closedHandCursor] set];
+        return;
+    }
+    if (drag_mode == SNAP_GRID_DRAG_CREATE) {
+        [[NSCursor crosshairCursor] set];
+        return;
+    }
+    bool horiz = (edges & (SNAP_EDGE_LEFT | SNAP_EDGE_RIGHT)) != 0;
+    bool vert = (edges & (SNAP_EDGE_TOP | SNAP_EDGE_BOTTOM)) != 0;
+    if (horiz && vert) [[NSCursor crosshairCursor] set];
+    else if (horiz) [[NSCursor resizeLeftRightCursor] set];
+    else if (vert) [[NSCursor resizeUpDownCursor] set];
+    else [[NSCursor openHandCursor] set];
 }
 
 /* ---- Tabs ---- */
@@ -288,7 +333,7 @@ static void compose_layouts_tab(cui_ctx *ui, snap_settings_ui_state *s, const sn
             cd.light_theme = snap->prefs.light_theme;
 
             cui_canvas_result cres = cui_canvas(ui, "snap_grid_canvas",
-                                                CUI_FILL, CUI_PX(316),
+                                                CUI_FILL, CUI_PX(288),
                                                 snap_paint_grid_canvas, &cd, sizeof cd);
 
             float pad = 12.0f;
@@ -315,6 +360,55 @@ static void compose_layouts_tab(cui_ctx *ui, snap_settings_ui_state *s, const sn
                         s->hover_zone_idx = i;
                         s->hover_edges = edges;
                         break;
+                    }
+                }
+                apply_canvas_cursor(s->hover_zone_idx, s->hover_edges, s->drag_mode, s->drag_edges);
+            } else if (s->drag_mode != SNAP_GRID_DRAG_NONE) {
+                apply_canvas_cursor(s->hover_zone_idx, s->hover_edges, s->drag_mode, s->drag_edges);
+            }
+
+            /* Keyboard zone editing when no text field is focused */
+            if (!cui_wants_keyboard(ui) && s->drag_mode == SNAP_GRID_DRAG_NONE && cur->zone_count > 0) {
+                int mods = cui_key_mods(ui);
+                if (cui_key_pressed(ui, CUI_KEY_TAB)) {
+                    int delta = (mods & CUI_MOD_SHIFT) ? -1 : 1;
+                    s->selected_zone_idx = (s->selected_zone_idx + delta + cur->zone_count) % cur->zone_count;
+                } else if (cui_key_pressed(ui, CUI_KEY_LEFT) || cui_key_pressed(ui, CUI_KEY_RIGHT) ||
+                           cui_key_pressed(ui, CUI_KEY_UP) || cui_key_pressed(ui, CUI_KEY_DOWN)) {
+                    int dx = cui_key_pressed(ui, CUI_KEY_RIGHT) ? 1 : (cui_key_pressed(ui, CUI_KEY_LEFT) ? -1 : 0);
+                    int dy = cui_key_pressed(ui, CUI_KEY_DOWN) ? 1 : (cui_key_pressed(ui, CUI_KEY_UP) ? -1 : 0);
+                    cur = ensure_editable_layout(s, &snap, cur);
+                    if (!cur->builtin && s->selected_zone_idx >= 0 && s->selected_zone_idx < cur->zone_count) {
+                        snap_zone z = cur->zones[s->selected_zone_idx];
+                        if (mods & CUI_MOD_SHIFT) {
+                            z.w += dx;
+                            z.h += dy;
+                        } else {
+                            z.x += dx;
+                            z.y += dy;
+                        }
+                        snap_layout edited = *cur;
+                        wada_err kerr;
+                        wada_err_clear(&kerr);
+                        if (snap_layout_update_zone(&edited, s->selected_zone_idx, &z, &kerr) == WADA_OK &&
+                            [s->agent saveCustomLayout:&edited errorOut:&kerr]) {
+                            snap = [s->agent snapshot];
+                            cur = &snap->layouts.items[s->selected_layout_idx];
+                            s->error_banner[0] = '\0';
+                        } else {
+                            snprintf(s->error_banner, sizeof s->error_banner, "%s",
+                                     wada_tr("Invalid zone placement (overlaps or out of 12×12 grid)"));
+                        }
+                    }
+                } else if ((cui_key_pressed(ui, CUI_KEY_BACKSPACE) || cui_key_pressed(ui, CUI_KEY_DELETE)) &&
+                           !cur->builtin && cur->zone_count > 1) {
+                    snap_layout edited = *cur;
+                    if (snap_layout_remove_zone(&edited, s->selected_zone_idx, NULL) == WADA_OK &&
+                        [s->agent saveCustomLayout:&edited errorOut:NULL]) {
+                        snap = [s->agent snapshot];
+                        cur = &snap->layouts.items[s->selected_layout_idx];
+                        if (s->selected_zone_idx >= cur->zone_count) s->selected_zone_idx = cur->zone_count - 1;
+                        s->error_banner[0] = '\0';
                     }
                 }
             }
@@ -422,36 +516,100 @@ static void compose_layouts_tab(cui_ctx *ui, snap_settings_ui_state *s, const sn
                 s->drag_mode = SNAP_GRID_DRAG_NONE;
             }
 
-            /* Calm compact inspector bar */
-            if (!cur->builtin && cur->zone_count > 0) {
+            /* Numeric inspector bar + Add/Delete zone actions */
+            if (cur->zone_count > 0) {
                 const snap_zone *sz = &cur->zones[s->selected_zone_idx];
-                cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN, .align = CUI_ALIGN_CENTER) {
-                    char zinfo[96];
-                    snprintf(zinfo, sizeof zinfo, "%s  ·  X:%d  Y:%d  W:%d  H:%d",
-                             sz->id, sz->x, sz->y, sz->w, sz->h);
-                    cui_muted(ui, zinfo);
+                double vx = (double)sz->x;
+                double vy = (double)sz->y;
+                double vw = (double)sz->w;
+                double vh = (double)sz->h;
+                bool numChanged = false;
 
+                cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN, .align = CUI_ALIGN_CENTER, .gap = 10) {
+                    cui_row(ui, .gap = 8, .align = CUI_ALIGN_CENTER) {
+                        cui_badge(ui, sz->id);
+                        cui_muted(ui, "X");
+                        if (cui_number(ui, "##zx", &vx, 0.0, (double)(SNAP_GRID_SIZE - 1),
+                                       .step = 1.0, .decimals = 0, .width = CUI_PX(96))) numChanged = true;
+                        cui_muted(ui, "Y");
+                        if (cui_number(ui, "##zy", &vy, 0.0, (double)(SNAP_GRID_SIZE - 1),
+                                       .step = 1.0, .decimals = 0, .width = CUI_PX(96))) numChanged = true;
+                        cui_muted(ui, "W");
+                        if (cui_number(ui, "##zw", &vw, 1.0, (double)SNAP_GRID_SIZE,
+                                       .step = 1.0, .decimals = 0, .width = CUI_PX(96))) numChanged = true;
+                        cui_muted(ui, "H");
+                        if (cui_number(ui, "##zh", &vh, 1.0, (double)SNAP_GRID_SIZE,
+                                       .step = 1.0, .decimals = 0, .width = CUI_PX(96))) numChanged = true;
+                    }
+                }
+
+                cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN, .align = CUI_ALIGN_CENTER, .gap = 8) {
+                    cui_muted(ui, wada_tr("Arrows move • Shift+Arrows resize • Tab cycle • Delete remove"));
                     cui_row(ui, .gap = 6, .align = CUI_ALIGN_CENTER) {
-                        if (cur->zone_count > 1 &&
+                        if (cui_button(ui, wada_tr("Add Zone"), .icon = CUI_ICON_PLUS,
+                                       .variant = CUI_BUTTON_SECONDARY, .size = CUI_SIZE_SM)) {
+                            cur = ensure_editable_layout(s, &snap, cur);
+                            if (!cur->builtin) {
+                                snap_zone nz;
+                                if (snap_layout_find_free_zone(cur, &nz)) {
+                                    snap_layout edited = *cur;
+                                    wada_err aerr;
+                                    wada_err_clear(&aerr);
+                                    if (snap_layout_add_zone(&edited, &nz, &aerr) == WADA_OK &&
+                                        [s->agent saveCustomLayout:&edited errorOut:&aerr]) {
+                                        s->selected_zone_idx = edited.zone_count - 1;
+                                        s->error_banner[0] = '\0';
+                                    } else {
+                                        snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_err_msg(&aerr));
+                                    }
+                                } else {
+                                    snprintf(s->error_banner, sizeof s->error_banner, "%s",
+                                             wada_tr("No free space left on 12×12 grid"));
+                                }
+                            }
+                        }
+                        if (!cur->builtin && cur->zone_count > 1 &&
                             cui_button(ui, wada_tr("Delete Zone"), .icon = CUI_ICON_TRASH_2,
                                        .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) {
                             snap_layout edited = *cur;
                             if (snap_layout_remove_zone(&edited, s->selected_zone_idx, NULL) == WADA_OK) {
                                 [s->agent saveCustomLayout:&edited errorOut:NULL];
                                 if (s->selected_zone_idx >= edited.zone_count) s->selected_zone_idx = edited.zone_count - 1;
+                                s->error_banner[0] = '\0';
                             }
                         }
                     }
                 }
+
+                if (numChanged) {
+                    cur = ensure_editable_layout(s, &snap, cur);
+                    if (!cur->builtin && s->selected_zone_idx >= 0 && s->selected_zone_idx < cur->zone_count) {
+                        snap_zone updated = cur->zones[s->selected_zone_idx];
+                        updated.x = (int)llround(vx);
+                        updated.y = (int)llround(vy);
+                        updated.w = (int)llround(vw);
+                        updated.h = (int)llround(vh);
+                        snap_layout edited = *cur;
+                        wada_err uerr;
+                        wada_err_clear(&uerr);
+                        if (snap_layout_update_zone(&edited, s->selected_zone_idx, &updated, &uerr) == WADA_OK &&
+                            [s->agent saveCustomLayout:&edited errorOut:&uerr]) {
+                            s->error_banner[0] = '\0';
+                        } else {
+                            snprintf(s->error_banner, sizeof s->error_banner, "%s",
+                                     wada_tr("Invalid zone placement (overlaps or out of 12×12 grid)"));
+                        }
+                    }
+                }
             }
-            cui_muted(ui, wada_tr("Drag zone to move • Drag edges/corners to resize • Drag empty grid to create"));
         }
     }
 }
 
 static void compose_tray_tab(cui_ctx *ui, snap_settings_ui_state *s, const snap_storage_snapshot *snap) {
     snap_tray_config tray = snap->tray;
-    bool changed = false;
+    bool draftChanged = false;
+    bool immediateChanged = false;
 
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .gap = 14, .scroll_y = true) {
         /* Visual tray preview card */
@@ -470,21 +628,28 @@ static void compose_tray_tab(cui_ctx *ui, snap_settings_ui_state *s, const snap_
                 if (cui_slider(ui, wada_tr("Vertical Position"), &vfrac, 2.0f, 80.0f,
                                .show_value = true, .format = "%.0f%%")) {
                     tray.vertical_fraction = (double)vfrac / 100.0;
-                    changed = true;
+                    draftChanged = true;
                 }
 
                 float gap = (float)tray.gap_px;
                 if (cui_slider(ui, wada_tr("Window Gap (px)"), &gap, 0.0f, 32.0f,
                                .show_value = true, .format = "%.0f px")) {
                     tray.gap_px = floor((double)gap + 0.5);
-                    changed = true;
+                    draftChanged = true;
                 }
 
                 float dwell = (float)tray.dwell_ms;
                 if (cui_slider(ui, wada_tr("Stack Dwell (ms)"), &dwell, 150.0f, 1200.0f,
                                .show_value = true, .format = "%.0f ms")) {
                     tray.dwell_ms = (int)llround(dwell);
-                    changed = true;
+                    draftChanged = true;
+                }
+
+                float visStacks = (float)tray.visible_stacks;
+                if (cui_slider(ui, wada_tr("Visible Stacks"), &visStacks, 1.0f, 8.0f,
+                               .show_value = true, .format = "%.0f")) {
+                    tray.visible_stacks = (int)llround(visStacks);
+                    draftChanged = true;
                 }
 
                 bool preview = [s->agent isTrayPreviewVisible];
@@ -493,8 +658,22 @@ static void compose_tray_tab(cui_ctx *ui, snap_settings_ui_state *s, const snap_
                 }
             }
 
-            /* Right card: stack order & rear stacking */
+            /* Right card: stack order & explicit layout picker for stacking */
             cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 10) {
+                const char *layoutNames[SNAP_MAX_LAYOUTS];
+                int layCount = snap->layouts.count;
+                for (int i = 0; i < layCount; i++) {
+                    layoutNames[i] = snap->layouts.items[i].builtin
+                        ? wada_tr(snap->layouts.items[i].name)
+                        : snap->layouts.items[i].name;
+                }
+                if (s->tray_add_layout_idx < 0 || s->tray_add_layout_idx >= layCount) {
+                    s->tray_add_layout_idx = 0;
+                }
+                const char *pickedId = (layCount > 0)
+                    ? snap->layouts.items[s->tray_add_layout_idx].id
+                    : SNAP_BUILTIN_FILL_ID;
+
                 cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN, .align = CUI_ALIGN_CENTER) {
                     cui_label(ui, wada_tr("Tray Stacks"));
                     if (cui_button(ui, wada_tr("Add Stack"), .icon = CUI_ICON_PLUS,
@@ -502,33 +681,30 @@ static void compose_tray_tab(cui_ctx *ui, snap_settings_ui_state *s, const snap_
                         if (tray.stack_count < SNAP_MAX_STACKS) {
                             tray.stacks[tray.stack_count].count = 1;
                             snprintf(tray.stacks[tray.stack_count].layout_ids[0], SNAP_MAX_ID_BYTES,
-                                     "%s", SNAP_BUILTIN_FILL_ID);
+                                     "%s", pickedId);
                             tray.stack_count++;
                             if (tray.visible_stacks < tray.stack_count && tray.stack_count <= 8) {
                                 tray.visible_stacks = tray.stack_count;
                             }
-                            changed = true;
+                            immediateChanged = true;
                         }
                     }
                 }
 
-                for (int st = 0; st < tray.stack_count; st++) {
-                    char row_label[220];
-                    snprintf(row_label, sizeof row_label, "%d. ", st + 1);
-                    for (int k = 0; k < tray.stacks[st].count; k++) {
-                        int li = snap_layout_find(&snap->layouts, tray.stacks[st].layout_ids[k]);
-                        const char *lname = (li >= 0)
-                            ? (snap->layouts.items[li].builtin ? wada_tr(snap->layouts.items[li].name)
-                                                               : snap->layouts.items[li].name)
-                            : tray.stacks[st].layout_ids[k];
-                        strncat(row_label, lname, sizeof(row_label) - strlen(row_label) - 1);
-                        if (k + 1 < tray.stacks[st].count) {
-                            strncat(row_label, " / ", sizeof(row_label) - strlen(row_label) - 1);
-                        }
-                    }
+                if (layCount > 0) {
+                    cui_select(ui, "##tray_pick_layout", layoutNames, layCount, &s->tray_add_layout_idx,
+                               .label = wada_tr("Layout to Add"), .width = CUI_FILL);
+                }
 
+                if (s->error_banner[0]) {
+                    cui_text(ui, s->error_banner, .color = cui_rgba(235, 75, 75, 255));
+                }
+
+                for (int st = 0; st < tray.stack_count; st++) {
+                    char stackHdr[32];
+                    snprintf(stackHdr, sizeof stackHdr, "#%d", st + 1);
                     cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN, .align = CUI_ALIGN_CENTER) {
-                        cui_text(ui, row_label, .nowrap = true);
+                        cui_muted(ui, stackHdr);
                         cui_row(ui, .gap = 4) {
                             char id_up[32], id_dn[32], id_add[32], id_rm[32];
                             snprintf(id_up, sizeof id_up, "%s##su%d", CUI_ICON_ARROW_UP, st);
@@ -539,39 +715,83 @@ static void compose_tray_tab(cui_ctx *ui, snap_settings_ui_state *s, const snap_
                                 snap_tray_stack tmp = tray.stacks[st - 1];
                                 tray.stacks[st - 1] = tray.stacks[st];
                                 tray.stacks[st] = tmp;
-                                changed = true;
+                                immediateChanged = true;
                             }
                             if (st + 1 < tray.stack_count &&
                                 cui_button(ui, id_dn, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) {
                                 snap_tray_stack tmp = tray.stacks[st + 1];
                                 tray.stacks[st + 1] = tray.stacks[st];
                                 tray.stacks[st] = tmp;
-                                changed = true;
+                                immediateChanged = true;
                             }
-                            if (tray.stacks[st].count < SNAP_MAX_STACK_ITEMS && snap->layouts.count > 0 &&
+                            if (tray.stacks[st].count < SNAP_MAX_STACK_ITEMS && layCount > 0 &&
                                 cui_button(ui, id_add, .variant = CUI_BUTTON_SECONDARY, .size = CUI_SIZE_SM)) {
-                                int next_li = tray.stacks[st].count % snap->layouts.count;
-                                snprintf(tray.stacks[st].layout_ids[tray.stacks[st].count], SNAP_MAX_ID_BYTES,
-                                         "%s", snap->layouts.items[next_li].id);
-                                tray.stacks[st].count++;
-                                changed = true;
+                                wada_err serr;
+                                wada_err_clear(&serr);
+                                if (snap_tray_stack_add_layout(&tray, st, pickedId, &snap->layouts, &serr) == WADA_OK) {
+                                    s->error_banner[0] = '\0';
+                                    immediateChanged = true;
+                                } else {
+                                    snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_tr(wada_err_msg(&serr)));
+                                }
                             }
                             if (tray.stack_count > 1 &&
                                 cui_button(ui, id_rm, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) {
                                 for (int j = st; j + 1 < tray.stack_count; j++) tray.stacks[j] = tray.stacks[j + 1];
                                 tray.stack_count--;
-                                changed = true;
+                                immediateChanged = true;
                                 break;
                             }
                         }
                     }
+
+                    /* Per-layout items inside this stack (promote rear to front or remove item) */
+                    for (int k = 0; k < tray.stacks[st].count; k++) {
+                        int li = snap_layout_find(&snap->layouts, tray.stacks[st].layout_ids[k]);
+                        const char *lname = (li >= 0)
+                            ? (snap->layouts.items[li].builtin ? wada_tr(snap->layouts.items[li].name)
+                                                               : snap->layouts.items[li].name)
+                            : tray.stacks[st].layout_ids[k];
+                        char itemLabel[160];
+                        snprintf(itemLabel, sizeof itemLabel, "   %s%s", k == 0 ? "• " : "↳ ", lname);
+
+                        char id_front[48], id_del[48];
+                        snprintf(id_front, sizeof id_front, "%s##sf_%d_%d", wada_tr("Front"), st, k);
+                        snprintf(id_del, sizeof id_del, "%s##sk_%d_%d", CUI_ICON_X, st, k);
+
+                        cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN, .align = CUI_ALIGN_CENTER) {
+                            cui_text(ui, itemLabel, .nowrap = true);
+                            cui_row(ui, .gap = 4) {
+                                if (k > 0 && cui_button(ui, id_front, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) {
+                                    if (snap_tray_stack_promote_item(&tray, st, k, NULL) == WADA_OK) {
+                                        immediateChanged = true;
+                                        break;
+                                    }
+                                }
+                                if ((tray.stacks[st].count > 1 || tray.stack_count > 1) &&
+                                    cui_button(ui, id_del, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) {
+                                    if (snap_tray_stack_remove_item(&tray, st, k, NULL) == WADA_OK) {
+                                        immediateChanged = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (immediateChanged) break;
                 }
             }
         }
     }
 
-    if (changed) {
+    if (immediateChanged) {
         [s->agent saveTrayConfig:&tray errorOut:NULL];
+    } else if (draftChanged) {
+        if ([s->agent respondsToSelector:@selector(updateTrayConfigDraft:)]) {
+            [s->agent updateTrayConfigDraft:&tray];
+        } else {
+            [s->agent saveTrayConfig:&tray errorOut:NULL];
+        }
     }
 }
 
@@ -598,7 +818,7 @@ static void compose_groups_tab(cui_ctx *ui, snap_settings_ui_state *s, const sna
                 for (int i = 0; i < snap->groups.count; i++) {
                     const snap_group *g = &snap->groups.items[i];
                     char label[180];
-                    snprintf(label, sizeof label, "%s  ·  %d windows", g->name, g->window_count);
+                    wada_trf(label, sizeof label, "%s  ·  %d windows", g->name, g->window_count);
                     char btn_res[64], btn_del[64];
                     snprintf(btn_res, sizeof btn_res, "%s##gr_%s", wada_tr("Restore"), g->id);
                     snprintf(btn_del, sizeof btn_del, "%s##gd_%s", wada_tr("Remove"), g->id);
@@ -623,16 +843,32 @@ static void compose_groups_tab(cui_ctx *ui, snap_settings_ui_state *s, const sna
 
 static void compose_general_tab(cui_ctx *ui, snap_settings_ui_state *s, const snap_storage_snapshot *snap) {
     BOOL trusted = [s->agent isAccessibilityTrusted];
+    BOOL listenAccess = [s->agent hasInputMonitoringAccess];
     BOOL monitoring = [s->agent isEventMonitorRunning];
     snap_login_status loginSt = [s->agent loginItemStatus];
 
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .gap = 14, .scroll_y = true) {
+        if (!trusted || !listenAccess) {
+            cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 8) {
+                cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN, .align = CUI_ALIGN_CENTER) {
+                    cui_label(ui, wada_tr("Setup Required"));
+                    cui_badge(ui, wada_tr("Action Needed"), .tone = CUI_TONE_WARNING);
+                }
+                cui_muted(ui, wada_tr("Grant Accessibility (and Input Monitoring if prompted) in System Settings so Wada Snap can detect window drags and arrange windows."));
+            }
+        }
+
         cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 10) {
             cui_label(ui, wada_tr("Permissions & Monitoring"));
             cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN, .align = CUI_ALIGN_CENTER) {
                 cui_text(ui, wada_tr("Accessibility Permission"));
                 cui_badge(ui, wada_tr(trusted ? "Granted" : "Not Granted"),
                           .tone = trusted ? CUI_TONE_SUCCESS : CUI_TONE_WARNING);
+            }
+            cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN, .align = CUI_ALIGN_CENTER) {
+                cui_text(ui, wada_tr("Input Monitoring"));
+                cui_badge(ui, wada_tr(listenAccess ? "Granted" : "Not Granted"),
+                          .tone = listenAccess ? CUI_TONE_SUCCESS : CUI_TONE_WARNING);
             }
             cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN, .align = CUI_ALIGN_CENTER) {
                 cui_text(ui, wada_tr("Event Monitor"));
@@ -649,6 +885,11 @@ static void compose_general_tab(cui_ctx *ui, snap_settings_ui_state *s, const sn
                     }
                     if (cui_button(ui, wada_tr("Open System Settings"), .variant = CUI_BUTTON_SECONDARY, .size = CUI_SIZE_SM)) {
                         [s->agent openAccessibilitySettings];
+                    }
+                }
+                if (!listenAccess && [s->agent respondsToSelector:@selector(openInputMonitoringSettings)]) {
+                    if (cui_button(ui, wada_tr("Open Input Monitoring"), .variant = CUI_BUTTON_SECONDARY, .size = CUI_SIZE_SM)) {
+                        [s->agent openInputMonitoringSettings];
                     }
                 }
                 if (cui_button(ui, wada_tr("Recheck Permissions"), .icon = CUI_ICON_REFRESH_CW,
@@ -701,6 +942,17 @@ static void compose_general_tab(cui_ctx *ui, snap_settings_ui_state *s, const sn
                     : (loginSt == SNAP_LOGIN_PENDING ? wada_tr("Pending Approval") : wada_tr("Disabled"));
                 cui_badge(ui, ltext);
             }
+        }
+
+        cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 10) {
+            cui_label(ui, wada_tr("Global Keyboard Shortcuts"));
+            bool hkOn = snap->prefs.hotkeys_enabled;
+            if (cui_switch(ui, wada_tr("Enable Global Shortcuts"), &hkOn)) {
+                if ([s->agent respondsToSelector:@selector(setHotkeysEnabled:)]) {
+                    [s->agent setHotkeysEnabled:hkOn];
+                }
+            }
+            cui_muted(ui, "Ctrl+Opt+Return Fill  ·  Ctrl+Opt+Arrows Halves  ·  Ctrl+Opt+C Center  ·  Ctrl+Opt+N Next Display  ·  Ctrl+Opt+Z Undo");
         }
 
         cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 10) {
@@ -860,6 +1112,7 @@ static void settings_compose(cui_ctx *ui, void *user) {
     snap_layout_set_init_defaults(&_snap.layouts);
     snap_tray_config_init_defaults(&_snap.tray);
     _snap.prefs.light_theme = light;
+    _snap.prefs.hotkeys_enabled = true;
     snprintf(_snap.prefs.lang, sizeof _snap.prefs.lang, "en");
 
     snap_layout custom;
@@ -879,6 +1132,7 @@ static void settings_compose(cui_ctx *ui, void *user) {
 }
 - (const snap_storage_snapshot *)snapshot { return &_snap; }
 - (BOOL)isAccessibilityTrusted { return YES; }
+- (BOOL)hasInputMonitoringAccess { return YES; }
 - (BOOL)isEventMonitorRunning { return YES; }
 - (snap_login_status)loginItemStatus { return SNAP_LOGIN_DISABLED; }
 - (const char *)lastStatusMessage { return ""; }

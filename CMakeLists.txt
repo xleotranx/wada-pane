@@ -109,22 +109,28 @@ if(APPLE AND WADA_BUILD_SNAP)
     target_compile_options(wada_snap_storage PRIVATE -fobjc-arc -Wall -Wextra)
     target_link_libraries(wada_snap_storage PUBLIC wada_snap_core wada_shell "-framework Foundation" "-framework Security")
 
+    set(WADA_SNAP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/src/snap/macos/AppIcon.icns")
+    set_source_files_properties("${WADA_SNAP_ICON}" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+
     add_executable(wada_snap MACOSX_BUNDLE
         src/snap/snap_i18n.c
         src/snap/macos/main.m
         src/snap/macos/snap_agent.m
         src/snap/macos/snap_windows.m
         src/snap/macos/snap_input.m
+        src/snap/macos/snap_hotkeys.m
         src/snap/macos/snap_cui_view.m
         src/snap/macos/snap_overlay.m
         src/snap/macos/snap_settings.m
         src/snap/macos/snap_settings_canvas.m
+        "${WADA_SNAP_ICON}"
     )
     set_target_properties(wada_snap PROPERTIES
         OUTPUT_NAME "Wada Snap"
         MACOSX_BUNDLE_INFO_PLIST "${WADA_SNAP_PLIST}"
     )
     target_include_directories(wada_snap PRIVATE src/snap src/snap/macos src/core src/shell vendor/cui)
+    target_compile_definitions(wada_snap PRIVATE WADA_SNAP_VERSION_STRING="${WADA_SNAP_VERSION}")
     target_compile_options(wada_snap PRIVATE
         $<$<COMPILE_LANGUAGE:OBJC>:-fobjc-arc>
         -Wall -Wextra
@@ -134,6 +140,7 @@ if(APPLE AND WADA_BUILD_SNAP)
         wada_snap_storage
         wada_shell
         "-framework Cocoa"
+        "-framework Carbon"
         "-framework ApplicationServices"
         "-framework CoreGraphics"
         "-framework QuartzCore"

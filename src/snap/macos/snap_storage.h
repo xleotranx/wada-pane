@@ -17,6 +17,8 @@
 typedef struct snap_prefs {
     bool paused;
     bool light_theme;
+    bool hotkeys_enabled;
+    bool onboarded;
     char lang[16]; /* "en" or "vi" */
 } snap_prefs;
 
@@ -63,6 +65,8 @@ wada_status snap_storage_save_prefs(snap_storage *st, const snap_prefs *prefs, w
 
 /* Layout & tray mutations (atomic multi-record transactions where needed) */
 wada_status snap_storage_save_layout(snap_storage *st, const snap_layout *layout, wada_err *err);
+wada_status snap_storage_save_layout_and_tray(snap_storage *st, const snap_layout *layout,
+                                              const snap_tray_config *updated_tray, wada_err *err);
 wada_status snap_storage_delete_layout(snap_storage *st, const char *layout_id,
                                        const snap_tray_config *updated_tray, wada_err *err);
 wada_status snap_storage_save_tray(snap_storage *st, const snap_tray_config *tray, wada_err *err);

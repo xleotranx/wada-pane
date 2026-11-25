@@ -85,9 +85,56 @@ static void test_display_fallback_and_single_window(void) {
     assert(plan.items[0].target_frame.x >= 0 && plan.items[0].target_frame.x + plan.items[0].target_frame.w <= 1440);
 }
 
+static void test_onscreen_window_correlation(void) {
+    const char *salt = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+    char h1[SNAP_TITLE_HASH_CAP], h2[SNAP_TITLE_HASH_CAP];
+    snap_title_digest(salt, "Doc One", h1);
+    snap_title_digest(salt, "Doc Two", h2);
+
+    /* 1. Off-Space AX window excluded; on-screen windows matched by PID + bounds */
+    snap_ax_candidate ax[3];
+    memset(ax, 0, sizeof ax);
+    ax[0] = (snap_ax_candidate){ .owner_pid = 100, .frame = {0, 25, 720, 800} };     /* on-screen */
+    ax[1] = (snap_ax_candidate){ .owner_pid = 100, .frame = {720, 25, 720, 800} };   /* other Space (not in CG list) */
+    ax[2] = (snap_ax_candidate){ .owner_pid = 200, .frame = {0, 25, 720, 800} };     /* different PID, same bounds */
+
+    snap_onscreen_window cg[2];
+    memset(cg, 0, sizeof cg);
+    cg[0] = (snap_onscreen_window){ .owner_pid = 100, .bounds = {1, 25, 720, 800} }; /* within 4pt tol */
+    cg[1] = (snap_onscreen_window){ .owner_pid = 200, .bounds = {0, 25, 720, 800} };
+
+    bool matched[3] = {false};
+    assert(snap_correlate_onscreen_windows(ax, 3, cg, 2, 4.0, matched) == 2);
+    assert(matched[0] == true);
+    assert(matched[1] == false);
+    assert(matched[2] == true);
+
+    /* 2. Two overlapping identical-bounds windows of same PID without CG title -> ambiguous, skip both */
+    snap_ax_candidate overlap[2];
+    memset(overlap, 0, sizeof overlap);
+    overlap[0] = (snap_ax_candidate){ .owner_pid = 300, .frame = {100, 100, 600, 400} };
+    overlap[1] = (snap_ax_candidate){ .owner_pid = 300, .frame = {100, 100, 600, 400} };
+    snprintf(overlap[0].title_hash, sizeof overlap[0].title_hash, "%s", h1);
+    snprintf(overlap[1].title_hash, sizeof overlap[1].title_hash, "%s", h2);
+
+    snap_onscreen_window cg_no_title[1];
+    memset(cg_no_title, 0, sizeof cg_no_title);
+    cg_no_title[0] = (snap_onscreen_window){ .owner_pid = 300, .bounds = {100, 100, 600, 400} };
+
+    bool ov_matched[2] = {false};
+    assert(snap_correlate_onscreen_windows(overlap, 2, cg_no_title, 1, 4.0, ov_matched) == 0);
+    assert(!ov_matched[0] && !ov_matched[1]);
+
+    /* 3. With CG title corroboration, the exact on-screen window matches unambiguously */
+    snprintf(cg_no_title[0].title_hash, sizeof cg_no_title[0].title_hash, "%s", h2);
+    assert(snap_correlate_onscreen_windows(overlap, 2, cg_no_title, 1, 4.0, ov_matched) == 1);
+    assert(!ov_matched[0] && ov_matched[1]);
+}
+
 int main(void) {
     test_same_app_restore_and_release_gate();
     test_display_fallback_and_single_window();
+    test_onscreen_window_correlation();
     printf("snap_group_tests: OK\n");
     return 0;
 }

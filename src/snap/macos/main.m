@@ -2,6 +2,7 @@
 #import <sys/utsname.h>
 
 #import "snap_agent.h"
+#import "snap_input.h"
 #import "snap_settings.h"
 #import "snap_storage.h"
 #import "snap_windows.h"
@@ -11,6 +12,10 @@
 
 #include <stdio.h>
 #include <string.h>
+
+#ifndef WADA_SNAP_VERSION_STRING
+#define WADA_SNAP_VERSION_STRING WADA_VERSION_STRING
+#endif
 
 static int run_doctor(void) {
     @autoreleasepool {
@@ -29,10 +34,11 @@ static int run_doctor(void) {
         char data_dir[512] = {0};
         snap_storage_resolve_dir(data_dir, sizeof data_dir, NULL);
 
-        printf("Wada Snap %s (--doctor)\n", WADA_VERSION_STRING);
+        printf("Wada Snap %s (--doctor)\n", WADA_SNAP_VERSION_STRING);
         printf("OS: macOS %ld.%ld.%ld (%s)\n",
                (long)os.majorVersion, (long)os.minorVersion, (long)os.patchVersion, un.machine);
         printf("Accessibility trusted: %s\n", snap_ax_is_trusted(false) ? "yes" : "no");
+        printf("Input Monitoring access: %s\n", snap_input_has_listen_access() ? "yes" : "no");
         printf("Displays detected: %d\n", dc);
         printf("Data directory: %s\n", data_dir);
         if (probe == WADA_OK) {

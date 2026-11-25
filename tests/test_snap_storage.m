@@ -36,6 +36,8 @@ static void test_persistence_and_round_trip(void) {
     /* Save prefs + custom layout + tray */
     snap.prefs.paused = true;
     snap.prefs.light_theme = true;
+    snap.prefs.hotkeys_enabled = false;
+    snap.prefs.onboarded = true;
     snprintf(snap.prefs.lang, sizeof snap.prefs.lang, "vi");
     assert(snap_storage_save_prefs(st, &snap.prefs, &err) == WADA_OK);
 
@@ -62,6 +64,8 @@ static void test_persistence_and_round_trip(void) {
     assert(snap_storage_load_snapshot(st, &reloaded, &err) == WADA_OK);
     assert(reloaded.prefs.paused == true);
     assert(reloaded.prefs.light_theme == true);
+    assert(reloaded.prefs.hotkeys_enabled == false);
+    assert(reloaded.prefs.onboarded == true);
     assert(strcmp(reloaded.prefs.lang, "vi") == 0);
     assert(reloaded.layouts.count == 3);
     assert(strcmp(reloaded.layouts.items[2].name, "Bố cục 3 cột") == 0);
@@ -193,12 +197,49 @@ static void test_sqlite_commit_failure_rolls_back(void) {
     [[NSFileManager defaultManager] removeItemAtPath:dir error:nil];
 }
 
+static void test_atomic_layout_and_tray_save(void) {
+    NSString *dir = make_temp_dir();
+    wada_err err;
+    wada_err_clear(&err);
+    snap_storage *st = snap_storage_open(dir.UTF8String, &err);
+    assert(st != NULL);
+
+    snap_storage_snapshot snap;
+    assert(snap_storage_load_snapshot(st, &snap, &err) == WADA_OK);
+    assert(snap_layout_set_duplicate(&snap.layouts, SNAP_BUILTIN_SPLIT_ID, "custom.atomic", "Atomic Layout", &err) == WADA_OK);
+    snap.tray.stacks[snap.tray.stack_count].count = 1;
+    snprintf(snap.tray.stacks[snap.tray.stack_count].layout_ids[0], SNAP_MAX_ID_BYTES, "custom.atomic");
+    snap.tray.stack_count++;
+
+    assert(snap_storage_save_layout_and_tray(st, &snap.layouts.items[2], &snap.tray, &err) == WADA_OK);
+
+    /* Invalid layout must fail before touching persisted tray */
+    snap_layout invalid = snap.layouts.items[2];
+    invalid.zone_count = 0;
+    snap_tray_config modified_tray = snap.tray;
+    modified_tray.gap_px = 24.0;
+    assert(snap_storage_save_layout_and_tray(st, &invalid, &modified_tray, &err) != WADA_OK);
+
+    snap_storage_close(st);
+
+    st = snap_storage_open(dir.UTF8String, &err);
+    assert(st != NULL);
+    snap_storage_snapshot reloaded;
+    assert(snap_storage_load_snapshot(st, &reloaded, &err) == WADA_OK);
+    assert(reloaded.layouts.count == 3);
+    assert(reloaded.tray.stack_count == 3);
+    assert(reloaded.tray.gap_px != 24.0);
+    snap_storage_close(st);
+    [[NSFileManager defaultManager] removeItemAtPath:dir error:nil];
+}
+
 int main(void) {
     @autoreleasepool {
         test_persistence_and_round_trip();
         test_unknown_stored_version_preserved();
         test_oversized_import_and_nan_validation();
         test_sqlite_commit_failure_rolls_back();
+        test_atomic_layout_and_tray_save();
         test_doctor_probe();
     }
     printf("snap_storage_tests: OK\n");

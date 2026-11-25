@@ -18,6 +18,7 @@ typedef enum snap_login_status {
 @protocol SnapSettingsDataSource <NSObject>
 - (const snap_storage_snapshot *)snapshot;
 - (BOOL)isAccessibilityTrusted;
+- (BOOL)hasInputMonitoringAccess;
 - (BOOL)isEventMonitorRunning;
 - (snap_login_status)loginItemStatus;
 - (const char *)lastStatusMessage;
@@ -25,15 +26,18 @@ typedef enum snap_login_status {
 @optional
 - (void)setPaused:(BOOL)paused;
 - (void)setLightTheme:(BOOL)lightTheme;
+- (void)setHotkeysEnabled:(BOOL)enabled;
 - (void)setLanguageCode:(const char *)langCode;
 - (void)setLoginItemEnabled:(BOOL)enabled;
 - (void)requestAccessibilityPrompt;
 - (void)openAccessibilitySettings;
+- (void)openInputMonitoringSettings;
 - (void)recheckPermissions;
 - (BOOL)saveCustomLayout:(const snap_layout *)layout errorOut:(wada_err *)err;
 - (BOOL)duplicateLayout:(const char *)srcId newName:(const char *)newName errorOut:(wada_err *)err;
 - (BOOL)deleteLayout:(const char *)layoutId errorOut:(wada_err *)err;
 - (BOOL)saveTrayConfig:(const snap_tray_config *)tray errorOut:(wada_err *)err;
+- (void)updateTrayConfigDraft:(const snap_tray_config *)tray;
 - (void)setTrayPreviewVisible:(BOOL)visible;
 - (void)captureGroupWithName:(const char *)name;
 - (void)restoreGroupWithId:(const char *)groupId;
@@ -46,6 +50,7 @@ typedef enum snap_login_status {
 
 - (const snap_storage_snapshot *)snapshot;
 - (BOOL)isAccessibilityTrusted;
+- (BOOL)hasInputMonitoringAccess;
 - (BOOL)isEventMonitorRunning;
 - (snap_login_status)loginItemStatus;
 - (const char *)lastStatusMessage;
@@ -53,17 +58,22 @@ typedef enum snap_login_status {
 /* User actions invoked by menu bar or Settings */
 - (void)setPaused:(BOOL)paused;
 - (void)setLightTheme:(BOOL)lightTheme;
+- (void)setHotkeysEnabled:(BOOL)enabled;
 - (void)setLanguageCode:(const char *)langCode;
 - (void)setLoginItemEnabled:(BOOL)enabled;
 - (void)requestAccessibilityPrompt;
 - (void)openAccessibilitySettings;
+- (void)openInputMonitoringSettings;
 - (void)recheckPermissions;
+- (void)undoLastSnap;
+- (void)moveFocusedToNextDisplay;
 
 /* Layout & tray mutations */
 - (BOOL)saveCustomLayout:(const snap_layout *)layout errorOut:(wada_err *)err;
 - (BOOL)duplicateLayout:(const char *)srcId newName:(const char *)newName errorOut:(wada_err *)err;
 - (BOOL)deleteLayout:(const char *)layoutId errorOut:(wada_err *)err;
 - (BOOL)saveTrayConfig:(const snap_tray_config *)tray errorOut:(wada_err *)err;
+- (void)updateTrayConfigDraft:(const snap_tray_config *)tray;
 - (void)setTrayPreviewVisible:(BOOL)visible;
 - (BOOL)isTrayPreviewVisible;
 

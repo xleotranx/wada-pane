@@ -1,3 +1,4 @@
+#import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/Foundation.h>
 #import <mach/mach_time.h>
@@ -59,7 +60,9 @@ static CGEventRef event_tap_callback(CGEventTapProxy proxy,
     if (!isRunning) return event;
 
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
-        if (in->tap) CGEventTapEnable(in->tap, true);
+        if (type == kCGEventTapDisabledByTimeout && in->tap) {
+            CGEventTapEnable(in->tap, true);
+        }
         uint64_t ts = snap_monotonic_ms();
         dispatch_async(dispatch_get_main_queue(), ^{
             os_unfair_lock_lock(&box->lock);
@@ -222,4 +225,15 @@ bool snap_input_is_running(const snap_input *in) {
     bool r = box->running;
     os_unfair_lock_unlock(&box->lock);
     return r;
+}
+
+bool snap_input_has_listen_access(void) {
+    return CGPreflightListenEventAccess();
+}
+
+void snap_input_open_system_settings(void) {
+    NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"];
+    if (url) {
+        [[NSWorkspace sharedWorkspace] openURL:url];
+    }
 }

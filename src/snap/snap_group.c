@@ -1,5 +1,6 @@
 #include "snap_group.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -129,6 +130,105 @@ void snap_title_digest(const char *salt_hex, const char *title_utf8, char out_he
         out_hex[i * 2 + 1] = hex[digest[i] & 0xf];
     }
     out_hex[64] = '\0';
+}
+
+/* ---- On-screen CG <-> AX Correlation ---- */
+
+static bool rects_match_tol(snap_rect a, snap_rect b, double tol) {
+    return fabs(a.x - b.x) <= tol && fabs(a.y - b.y) <= tol &&
+           fabs(a.w - b.w) <= tol && fabs(a.h - b.h) <= tol;
+}
+
+int snap_correlate_onscreen_windows(const snap_ax_candidate *ax_windows,
+                                    int ax_count,
+                                    const snap_onscreen_window *onscreen,
+                                    int onscreen_count,
+                                    double bounds_tol_pt,
+                                    bool *out_matched) {
+    if (!out_matched || ax_count <= 0) return 0;
+    for (int i = 0; i < ax_count; i++) out_matched[i] = false;
+    if (!ax_windows || !onscreen || onscreen_count <= 0) return 0;
+
+    if (bounds_tol_pt < 0.0) bounds_tol_pt = 4.0;
+    bool cg_used[512];
+    memset(cg_used, 0, sizeof cg_used);
+    int capped_cg = onscreen_count > 512 ? 512 : onscreen_count;
+    int matched_total = 0;
+
+    /* Pass 1: exact PID + bounds + matching non-empty title hash (unambiguous on both sides). */
+    for (int i = 0; i < ax_count; i++) {
+        const snap_ax_candidate *ax = &ax_windows[i];
+        if (!ax->title_hash[0]) continue;
+
+        int ax_dups = 0;
+        for (int a = 0; a < ax_count; a++) {
+            if (ax_windows[a].owner_pid == ax->owner_pid &&
+                rects_match_tol(ax_windows[a].frame, ax->frame, bounds_tol_pt) &&
+                ax_windows[a].title_hash[0] &&
+                strcmp(ax_windows[a].title_hash, ax->title_hash) == 0) {
+                ax_dups++;
+            }
+        }
+        if (ax_dups != 1) continue;
+
+        int cg_idx = -1;
+        int cg_matches = 0;
+        for (int j = 0; j < capped_cg; j++) {
+            if (cg_used[j]) continue;
+            const snap_onscreen_window *cg = &onscreen[j];
+            if (cg->owner_pid != ax->owner_pid) continue;
+            if (!rects_match_tol(ax->frame, cg->bounds, bounds_tol_pt)) continue;
+            if (cg->title_hash[0] && strcmp(cg->title_hash, ax->title_hash) == 0) {
+                cg_idx = j;
+                cg_matches++;
+            }
+        }
+        if (cg_matches == 1) {
+            cg_used[cg_idx] = true;
+            out_matched[i] = true;
+            matched_total++;
+        }
+    }
+
+    /* Pass 2: PID + bounds when exactly one remaining AX candidate matches one or more
+     * unreserved on-screen CG windows at those bounds (and no title hash contradicts it).
+     * Never guess when multiple remaining AX windows share identical bounds. */
+    for (int i = 0; i < ax_count; i++) {
+        if (out_matched[i]) continue;
+        const snap_ax_candidate *ax = &ax_windows[i];
+
+        int ax_peer_count = 0;
+        for (int a = 0; a < ax_count; a++) {
+            if (out_matched[a]) continue;
+            if (ax_windows[a].owner_pid == ax->owner_pid &&
+                rects_match_tol(ax_windows[a].frame, ax->frame, bounds_tol_pt)) {
+                ax_peer_count++;
+            }
+        }
+        if (ax_peer_count != 1) continue;
+
+        int cg_idx = -1;
+        int cg_matches = 0;
+        for (int j = 0; j < capped_cg; j++) {
+            if (cg_used[j]) continue;
+            const snap_onscreen_window *cg = &onscreen[j];
+            if (cg->owner_pid != ax->owner_pid) continue;
+            if (!rects_match_tol(ax->frame, cg->bounds, bounds_tol_pt)) continue;
+            if (cg->title_hash[0] && ax->title_hash[0] &&
+                strcmp(cg->title_hash, ax->title_hash) != 0) {
+                continue;
+            }
+            if (cg_idx < 0) cg_idx = j;
+            cg_matches++;
+        }
+        if (cg_matches == 1) {
+            cg_used[cg_idx] = true;
+            out_matched[i] = true;
+            matched_total++;
+        }
+    }
+
+    return matched_total;
 }
 
 /* ---- Capture & Restore Planning ---- */

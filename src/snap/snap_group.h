@@ -69,6 +69,33 @@ typedef struct snap_restore_plan {
     snap_restore_item items[SNAP_MAX_GROUP_WINDOWS];
 } snap_restore_plan;
 
+/* On-screen window entry (e.g. from CGWindowListCopyWindowInfo) for correlating
+ * AX windows to the currently visible desktop context (excluding other Spaces). */
+typedef struct snap_onscreen_window {
+    int32_t owner_pid;
+    snap_rect bounds;
+    char title_hash[SNAP_TITLE_HASH_CAP]; /* optional corroboration when available */
+} snap_onscreen_window;
+
+/* Candidate AX window belonging to `owner_pid` before on-screen correlation. */
+typedef struct snap_ax_candidate {
+    int32_t owner_pid;
+    snap_rect frame;
+    char title_hash[SNAP_TITLE_HASH_CAP];
+} snap_ax_candidate;
+
+/* Correlates AX window candidates against on-screen CGWindowList entries using
+ * ownership + bounds (and optional title hash corroboration). Writes `true` to
+ * `out_matched[i]` only when candidate `i` unambiguously joins to an on-screen
+ * entry; never guesses when overlapping candidates cannot be distinguished.
+ * Returns count of unambiguously matched candidates. */
+int snap_correlate_onscreen_windows(const snap_ax_candidate *ax_windows,
+                                    int ax_count,
+                                    const snap_onscreen_window *onscreen,
+                                    int onscreen_count,
+                                    double bounds_tol_pt,
+                                    bool *out_matched);
+
 /* Capture helper: populates `out_group` from eligible live windows.
  * Returns number of captured windows; sets *out_skipped if non-NULL. */
 int snap_group_capture(const char *id,

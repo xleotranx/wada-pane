@@ -29,6 +29,10 @@ bool snap_input_start(snap_input *in);
 void snap_input_stop(snap_input *in);
 bool snap_input_is_running(const snap_input *in);
 
+/* Checks macOS Input Monitoring listen-event access without prompting or starting a tap. */
+bool snap_input_has_listen_access(void);
+void snap_input_open_system_settings(void);
+
 /* Monotonic clock in milliseconds (mach_continuous_time / uptime). */
 uint64_t snap_monotonic_ms(void);
 

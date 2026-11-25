@@ -111,10 +111,49 @@ static void test_tray_geometry_and_delete_cleanup(void) {
     assert(snap_tray_config_validate(&tray, &set, NULL) == WADA_OK);
 }
 
+static void test_free_zone_and_stack_editing(void) {
+    snap_layout_set set;
+    snap_layout_set_init_defaults(&set);
+    assert(snap_layout_set_duplicate(&set, SNAP_BUILTIN_SPLIT_ID, "custom.ed", "Editor", NULL) == WADA_OK);
+    snap_layout *lay = &set.items[2];
+
+    /* Split fills entire 12x12 grid -> no free zone */
+    snap_zone free_z;
+    assert(!snap_layout_find_free_zone(lay, &free_z));
+
+    /* Remove right half -> free zone found cleanly in right half and validates */
+    assert(snap_layout_remove_zone(lay, 1, NULL) == WADA_OK);
+    assert(snap_layout_find_free_zone(lay, &free_z));
+    assert(free_z.x >= 6 && free_z.w == 4 && free_z.h == 4);
+    assert(snap_layout_add_zone(lay, &free_z, NULL) == WADA_OK);
+    assert(lay->zone_count == 2);
+
+    /* Stack add, duplicate rejection, promote to front, and item removal */
+    snap_tray_config tray;
+    snap_tray_config_init_defaults(&tray);
+    assert(snap_tray_stack_add_layout(&tray, 0, "custom.ed", &set, NULL) == WADA_OK);
+    assert(tray.stacks[0].count == 2);
+    /* Duplicate in same stack rejected */
+    assert(snap_tray_stack_add_layout(&tray, 0, "custom.ed", &set, NULL) == WADA_ERR_EXISTS);
+    /* Promote slot 1 to front (slot 0) */
+    assert(snap_tray_stack_promote_item(&tray, 0, 1, NULL) == WADA_OK);
+    assert(strcmp(tray.stacks[0].layout_ids[0], "custom.ed") == 0);
+    assert(strcmp(tray.stacks[0].layout_ids[1], SNAP_BUILTIN_FILL_ID) == 0);
+    /* Remove slot 1 leaves stack intact */
+    assert(snap_tray_stack_remove_item(&tray, 0, 1, NULL) == WADA_OK);
+    assert(tray.stacks[0].count == 1);
+    /* Removing the sole item in stack 1 removes that stack */
+    assert(snap_tray_stack_remove_item(&tray, 1, 0, NULL) == WADA_OK);
+    assert(tray.stack_count == 1);
+    /* Removing the last remaining stack is rejected */
+    assert(snap_tray_stack_remove_item(&tray, 0, 0, NULL) != WADA_OK);
+}
+
 int main(void) {
     test_builtins_and_validation();
     test_odd_display_and_negative_origins();
     test_tray_geometry_and_delete_cleanup();
+    test_free_zone_and_stack_editing();
     printf("snap_layout_tests: OK\n");
     return 0;
 }

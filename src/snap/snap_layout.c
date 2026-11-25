@@ -289,6 +289,119 @@ wada_status snap_layout_remove_zone(snap_layout *layout, int index, wada_err *er
     return WADA_OK;
 }
 
+bool snap_layout_find_free_zone(const snap_layout *layout, snap_zone *out_zone) {
+    if (!layout || !out_zone) return false;
+    bool occ[SNAP_GRID_SIZE][SNAP_GRID_SIZE];
+    memset(occ, 0, sizeof occ);
+    int max_n = layout->zone_count;
+    for (int i = 0; i < layout->zone_count; i++) {
+        const snap_zone *z = &layout->zones[i];
+        int n = 0;
+        if (sscanf(z->id, "z%d", &n) == 1 && n > max_n) max_n = n;
+        for (int yy = z->y; yy < z->y + z->h && yy < SNAP_GRID_SIZE; yy++) {
+            for (int xx = z->x; xx < z->x + z->w && xx < SNAP_GRID_SIZE; xx++) {
+                if (xx >= 0 && yy >= 0) occ[yy][xx] = true;
+            }
+        }
+    }
+
+    /* Try comfortable default sizes first (4x4, 3x3, 2x2, 1x1) scanning top-to-bottom, left-to-right. */
+    static const int sizes[4] = {4, 3, 2, 1};
+    for (int si = 0; si < 4; si++) {
+        int sz = sizes[si];
+        for (int y = 0; y <= SNAP_GRID_SIZE - sz; y++) {
+            for (int x = 0; x <= SNAP_GRID_SIZE - sz; x++) {
+                bool free_box = true;
+                for (int dy = 0; dy < sz && free_box; dy++) {
+                    for (int dx = 0; dx < sz; dx++) {
+                        if (occ[y + dy][x + dx]) { free_box = false; break; }
+                    }
+                }
+                if (free_box) {
+                    memset(out_zone, 0, sizeof *out_zone);
+                    snprintf(out_zone->id, sizeof out_zone->id, "z%d", max_n + 1);
+                    out_zone->x = x;
+                    out_zone->y = y;
+                    out_zone->w = sz;
+                    out_zone->h = sz;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+wada_status snap_tray_stack_add_layout(snap_tray_config *cfg, int stack_idx, const char *layout_id,
+                                       const snap_layout_set *layouts, wada_err *err) {
+    if (!cfg || !layout_id || !layout_id[0] || !layouts) {
+        return wada_err_set(err, WADA_ERR_INVALID, "stack_add_layout args");
+    }
+    if (stack_idx < 0 || stack_idx >= cfg->stack_count) {
+        return wada_err_set(err, WADA_ERR_INVALID, "stack index out of range");
+    }
+    if (snap_layout_find(layouts, layout_id) < 0) {
+        return wada_err_set(err, WADA_ERR_NOT_FOUND, "layout %s not found", layout_id);
+    }
+    snap_tray_stack *st = &cfg->stacks[stack_idx];
+    for (int k = 0; k < st->count; k++) {
+        if (strcmp(st->layout_ids[k], layout_id) == 0) {
+            return wada_err_set(err, WADA_ERR_EXISTS, "Already in this stack");
+        }
+    }
+    if (st->count >= SNAP_MAX_STACK_ITEMS) {
+        return wada_err_set(err, WADA_ERR_STATE, "stack item limit reached");
+    }
+    copy_str(st->layout_ids[st->count], SNAP_MAX_ID_BYTES, layout_id);
+    st->count++;
+    return WADA_OK;
+}
+
+wada_status snap_tray_stack_remove_item(snap_tray_config *cfg, int stack_idx, int slot_idx, wada_err *err) {
+    if (!cfg) return wada_err_set(err, WADA_ERR_INVALID, "stack_remove_item args");
+    if (stack_idx < 0 || stack_idx >= cfg->stack_count) {
+        return wada_err_set(err, WADA_ERR_INVALID, "stack index out of range");
+    }
+    snap_tray_stack *st = &cfg->stacks[stack_idx];
+    if (slot_idx < 0 || slot_idx >= st->count) {
+        return wada_err_set(err, WADA_ERR_INVALID, "slot index out of range");
+    }
+    if (st->count == 1) {
+        if (cfg->stack_count <= 1) {
+            return wada_err_set(err, WADA_ERR_INVALID, "tray must keep at least one stack");
+        }
+        for (int s = stack_idx; s + 1 < cfg->stack_count; s++) {
+            cfg->stacks[s] = cfg->stacks[s + 1];
+        }
+        cfg->stack_count--;
+        return WADA_OK;
+    }
+    for (int k = slot_idx; k + 1 < st->count; k++) {
+        copy_str(st->layout_ids[k], SNAP_MAX_ID_BYTES, st->layout_ids[k + 1]);
+    }
+    st->count--;
+    return WADA_OK;
+}
+
+wada_status snap_tray_stack_promote_item(snap_tray_config *cfg, int stack_idx, int slot_idx, wada_err *err) {
+    if (!cfg) return wada_err_set(err, WADA_ERR_INVALID, "stack_promote_item args");
+    if (stack_idx < 0 || stack_idx >= cfg->stack_count) {
+        return wada_err_set(err, WADA_ERR_INVALID, "stack index out of range");
+    }
+    snap_tray_stack *st = &cfg->stacks[stack_idx];
+    if (slot_idx < 0 || slot_idx >= st->count) {
+        return wada_err_set(err, WADA_ERR_INVALID, "slot index out of range");
+    }
+    if (slot_idx == 0) return WADA_OK;
+    char promoted[SNAP_MAX_ID_BYTES];
+    copy_str(promoted, sizeof promoted, st->layout_ids[slot_idx]);
+    for (int k = slot_idx; k > 0; k--) {
+        copy_str(st->layout_ids[k], SNAP_MAX_ID_BYTES, st->layout_ids[k - 1]);
+    }
+    copy_str(st->layout_ids[0], SNAP_MAX_ID_BYTES, promoted);
+    return WADA_OK;
+}
+
 bool snap_rect_contains(snap_rect r, snap_point pt) {
     return pt.x >= r.x && pt.x < (r.x + r.w) && pt.y >= r.y && pt.y < (r.y + r.h);
 }

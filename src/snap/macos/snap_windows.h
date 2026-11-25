@@ -30,6 +30,7 @@ NSRect snap_rect_to_appkit(snap_rect r);
 snap_rect snap_rect_from_appkit(NSRect r);
 
 /* Window handle lifetime */
+snap_window_ref *snap_window_retain(const snap_window_ref *ref);
 void snap_window_release(snap_window_ref *ref);
 uint64_t snap_window_id(const snap_window_ref *ref);
 

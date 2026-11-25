@@ -47,12 +47,18 @@ static void test_content_drag_and_resize_gated(void) {
     assert(sm.phase == SNAP_DRAG_ARMED);
     assert(!snap_drag_overlay_visible(&sm));
 
-    /* Window resize: origin moves slightly AND size changes by 30pt -> still gated */
+    /* Window resize: origin moves slightly AND size changes by 30pt -> disarms immediately */
     snap_rect w_resized = {205, 200, 630, 400};
-    assert(!snap_drag_window_sample(&sm, 140, sm.generation, 42, true, w_resized, displays, 2, &layouts, &tray));
-    assert(sm.phase == SNAP_DRAG_ARMED);
+    assert(snap_drag_window_sample(&sm, 140, sm.generation, 42, true, w_resized, displays, 2, &layouts, &tray));
+    assert(sm.phase == SNAP_DRAG_IDLE);
+    assert(!snap_drag_overlay_visible(&sm));
 
-    /* Release before confirmed -> no snap */
+    /* Subsequent samples after resize disarm are ignored */
+    assert(!snap_drag_window_sample(&sm, 145, sm.generation, 42, true, (snap_rect){260, 200, 600, 400},
+                                    displays, 2, &layouts, &tray));
+    assert(sm.phase == SNAP_DRAG_IDLE);
+
+    /* Release after resize disarm -> no snap */
     snap_drag_intent intent;
     snap_drag_mouse_up(&sm, 150, (snap_point){340, 300}, displays, 2, &layouts, &tray, &intent);
     assert(!intent.should_snap);

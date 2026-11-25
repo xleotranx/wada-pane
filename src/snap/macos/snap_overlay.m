@@ -224,6 +224,49 @@
 
 @end
 
+/* ---- Floating Status Toast View ---- */
+
+@interface SnapToastContentView : NSView
+@property (nonatomic, assign) BOOL lightTheme;
+@property (nonatomic, copy) NSString *message;
+@end
+
+@implementation SnapToastContentView
+
+- (BOOL)isFlipped { return YES; }
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSRect bounds = self.bounds;
+    NSBezierPath *rim = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(bounds, 0.75, 0.75)
+                                                        xRadius:14.0
+                                                        yRadius:14.0];
+    NSColor *rimColor = self.lightTheme
+        ? [NSColor colorWithWhite:0.0 alpha:0.12]
+        : [NSColor colorWithWhite:1.0 alpha:0.18];
+    [rimColor setStroke];
+    rim.lineWidth = 1.0;
+    [rim stroke];
+
+    if (self.message.length == 0) return;
+    NSMutableParagraphStyle *para = [[NSMutableParagraphStyle alloc] init];
+    para.alignment = NSTextAlignmentCenter;
+    para.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSDictionary *attrs = @{
+        NSFontAttributeName: [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium],
+        NSForegroundColorAttributeName: self.lightTheme
+            ? [NSColor colorWithWhite:0.10 alpha:0.95]
+            : [NSColor colorWithWhite:0.96 alpha:0.95],
+        NSParagraphStyleAttributeName: para
+    };
+    NSSize sz = [self.message sizeWithAttributes:attrs];
+    NSRect tr = NSMakeRect(16.0, (bounds.size.height - sz.height) * 0.5 - 1.0,
+                           bounds.size.width - 32.0, sz.height + 2.0);
+    [self.message drawInRect:tr withAttributes:attrs];
+}
+
+@end
+
 /* ---- Overlay Controller ---- */
 
 @implementation SnapOverlayController {
@@ -232,6 +275,10 @@
     SnapClickThroughPanel *_trayPanel;
     NSVisualEffectView *_trayBlur;
     SnapTrayContentView *_trayView;
+    SnapClickThroughPanel *_toastPanel;
+    NSVisualEffectView *_toastBlur;
+    SnapToastContentView *_toastView;
+    NSTimer *_toastTimer;
     BOOL _lightTheme;
     BOOL _destVisible;
     BOOL _trayVisible;
@@ -261,7 +308,10 @@
     NSAppearance *app = [NSAppearance appearanceNamed:name];
     _trayPanel.appearance = app;
     _destPanel.appearance = app;
-    _trayBlur.material = _lightTheme ? NSVisualEffectMaterialPopover : NSVisualEffectMaterialHUDWindow;
+    _toastPanel.appearance = app;
+    NSVisualEffectMaterial mat = _lightTheme ? NSVisualEffectMaterialPopover : NSVisualEffectMaterialHUDWindow;
+    _trayBlur.material = mat;
+    _toastBlur.material = mat;
 }
 
 - (instancetype)initWithLightTheme:(BOOL)lightTheme {
@@ -290,6 +340,24 @@
     [_trayBlur addSubview:_trayView];
 
     _trayPanel.contentView = _trayBlur;
+
+    _toastPanel = [self makePanelWithLevel:NSFloatingWindowLevel + 2];
+    _toastPanel.hasShadow = YES;
+
+    _toastBlur = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 260, 40)];
+    _toastBlur.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    _toastBlur.state = NSVisualEffectStateActive;
+    _toastBlur.wantsLayer = YES;
+    _toastBlur.layer.cornerRadius = 14.0;
+    _toastBlur.layer.masksToBounds = YES;
+
+    _toastView = [[SnapToastContentView alloc] initWithFrame:_toastBlur.bounds];
+    _toastView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    _toastView.lightTheme = lightTheme;
+    [_toastBlur addSubview:_toastView];
+
+    _toastPanel.contentView = _toastBlur;
+
     [self applyAppearance];
     return self;
 }
@@ -298,9 +366,11 @@
     _lightTheme = lightTheme;
     _destView.lightTheme = lightTheme;
     _trayView.lightTheme = lightTheme;
+    _toastView.lightTheme = lightTheme;
     [self applyAppearance];
     [_destView setNeedsDisplay:YES];
     [_trayView setNeedsDisplay:YES];
+    [_toastView setNeedsDisplay:YES];
 }
 
 - (void)showTray:(const snap_tray_geometry *)geom
@@ -370,6 +440,63 @@
     _trayVisible = NO;
     [_destPanel orderOut:nil];
     [_trayPanel orderOut:nil];
+}
+
+- (void)showToast:(const char *)message onDisplay:(snap_rect)visibleFrame {
+    if (!message || !message[0] || visibleFrame.w <= 0.0 || visibleFrame.h <= 0.0) return;
+    NSString *nsMsg = [NSString stringWithUTF8String:message];
+    if (!nsMsg.length) return;
+
+    NSDictionary *attrs = @{NSFontAttributeName: [NSFont systemFontOfSize:13.0 weight:NSFontWeightMedium]};
+    NSSize textSz = [nsMsg sizeWithAttributes:attrs];
+    double maxW = MIN(520.0, visibleFrame.w - 48.0);
+    double w = MIN(maxW, MAX(180.0, ceil(textSz.width) + 38.0));
+    double h = 40.0;
+    double x = floor(visibleFrame.x + (visibleFrame.w - w) * 0.5 + 0.5);
+    double y = floor(visibleFrame.y + visibleFrame.h - h - 28.0 + 0.5);
+
+    NSRect frame = snap_rect_to_appkit((snap_rect){x, y, w, h});
+    [_toastPanel setFrame:frame display:NO];
+    _toastBlur.frame = NSMakeRect(0, 0, frame.size.width, frame.size.height);
+    _toastView.frame = _toastBlur.bounds;
+    _toastView.message = nsMsg;
+    [_toastView setNeedsDisplay:YES];
+
+    [_toastTimer invalidate];
+    _toastPanel.alphaValue = 0.0;
+    [_toastPanel orderFrontRegardless];
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+        ctx.duration = 0.14;
+        ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        _toastPanel.animator.alphaValue = 1.0;
+    } completionHandler:nil];
+
+    __weak typeof(self) weakSelf = self;
+    _toastTimer = [NSTimer scheduledTimerWithTimeInterval:2.6 repeats:NO block:^(NSTimer * _Nonnull t) {
+        (void)t;
+        [weakSelf hideToastAnimated];
+    }];
+}
+
+- (void)hideToastAnimated {
+    [_toastTimer invalidate];
+    _toastTimer = nil;
+    SnapClickThroughPanel *panel = _toastPanel;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
+        ctx.duration = 0.22;
+        ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn];
+        panel.animator.alphaValue = 0.0;
+    } completionHandler:^{
+        if (panel.alphaValue <= 0.05) {
+            [panel orderOut:nil];
+        }
+    }];
+}
+
+- (void)hideToast {
+    [_toastTimer invalidate];
+    _toastTimer = nil;
+    [_toastPanel orderOut:nil];
 }
 
 @end

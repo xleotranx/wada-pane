@@ -16,6 +16,10 @@
 - (void)showDestination:(snap_rect)destRect;
 - (void)hideDestination;
 - (void)hideAll;
+
+/* Non-intrusive floating status toast (click-through, auto-dismisses). */
+- (void)showToast:(const char *)message onDisplay:(snap_rect)visibleFrame;
+- (void)hideToast;
 @end
 
 #endif /* SNAP_OVERLAY_H */

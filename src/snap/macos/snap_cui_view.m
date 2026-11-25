@@ -89,6 +89,20 @@ static cui_key key_from_keycode(unsigned short code) {
     }
 }
 
+static void apply_cui_cursor(cui_cursor cur) {
+    NSCursor *ns = [NSCursor arrowCursor];
+    switch (cur) {
+        case CUI_CURSOR_HAND: ns = [NSCursor pointingHandCursor]; break;
+        case CUI_CURSOR_TEXT: ns = [NSCursor IBeamCursor]; break;
+        case CUI_CURSOR_RESIZE_EW: ns = [NSCursor resizeLeftRightCursor]; break;
+        case CUI_CURSOR_RESIZE_NS: ns = [NSCursor resizeUpDownCursor]; break;
+        case CUI_CURSOR_MOVE: ns = [NSCursor openHandCursor]; break;
+        case CUI_CURSOR_NOT_ALLOWED: ns = [NSCursor operationNotAllowedCursor]; break;
+        default: ns = [NSCursor arrowCursor]; break;
+    }
+    [ns set];
+}
+
 @implementation SnapCuiView {
     cui_ctx *_ui;
     cui_sw_renderer *_sw;
@@ -100,7 +114,43 @@ static cui_key key_from_keycode(unsigned short code) {
     NSTimer *_wakeupTimer;
     CFTimeInterval _lastFrameTime;
     NSTrackingArea *_trackingArea;
+    char *_clipboardBuf;
+    cui_rect _imeCaretRect;
+    NSMutableString *_markedText;
+    NSRange _markedSelectedRange;
     BOOL _shutDown;
+}
+
+static void cui_plat_set_clipboard(void *user, const char *utf8) {
+    (void)user;
+    if (!utf8) return;
+    NSString *s = [NSString stringWithUTF8String:utf8];
+    if (!s) return;
+    NSPasteboard *pb = [NSPasteboard generalPasteboard];
+    [pb clearContents];
+    [pb setString:s forType:NSPasteboardTypeString];
+}
+
+static const char *cui_plat_get_clipboard(void *user) {
+    SnapCuiView *self = (__bridge SnapCuiView *)user;
+    if (!self) return "";
+    NSString *s = [[NSPasteboard generalPasteboard] stringForType:NSPasteboardTypeString];
+    free(self->_clipboardBuf);
+    self->_clipboardBuf = NULL;
+    if (!s || !s.UTF8String) return "";
+    self->_clipboardBuf = strdup(s.UTF8String);
+    return self->_clipboardBuf ? self->_clipboardBuf : "";
+}
+
+static void cui_plat_set_cursor(void *user, cui_cursor cursor) {
+    (void)user;
+    apply_cui_cursor(cursor);
+}
+
+static void cui_plat_set_text_input_rect(void *user, cui_rect caret) {
+    SnapCuiView *self = (__bridge SnapCuiView *)user;
+    if (!self) return;
+    self->_imeCaretRect = caret;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame
@@ -112,6 +162,8 @@ static cui_key key_from_keycode(unsigned short code) {
 
     _composeFn = composeFn;
     _userData = userData;
+    _markedText = [[NSMutableString alloc] init];
+    _markedSelectedRange = NSMakeRange(0, 0);
     _sw = cui_sw_create();
     cui_sw_set_threads(_sw, 2);
 
@@ -124,6 +176,14 @@ static cui_key key_from_keycode(unsigned short code) {
     _ui = cui_create(&desc);
     if (_ui) {
         install_macos_fallback_font(_ui);
+        cui_platform_iface plat;
+        memset(&plat, 0, sizeof plat);
+        plat.user = (__bridge void *)self;
+        plat.set_clipboard = cui_plat_set_clipboard;
+        plat.get_clipboard = cui_plat_get_clipboard;
+        plat.set_cursor = cui_plat_set_cursor;
+        plat.set_text_input_rect = cui_plat_set_text_input_rect;
+        cui_set_platform(_ui, &plat);
     }
     _lastFrameTime = CACurrentMediaTime();
     return self;
@@ -136,6 +196,7 @@ static cui_key key_from_keycode(unsigned short code) {
 - (void)shutdown {
     if (_shutDown) return;
     _shutDown = YES;
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_wakeupTimer invalidate];
     _wakeupTimer = nil;
     if (_ui) {
@@ -148,8 +209,34 @@ static cui_key key_from_keycode(unsigned short code) {
     }
     free(_pixels);
     _pixels = NULL;
+    free(_clipboardBuf);
+    _clipboardBuf = NULL;
     _pixelW = 0;
     _pixelH = 0;
+}
+
+- (void)viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:NSWindowDidBecomeKeyNotification object:nil];
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:NSWindowDidResignKeyNotification object:nil];
+    if (self.window) {
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(windowFocusChanged:)
+                                                     name:NSWindowDidBecomeKeyNotification
+                                                   object:self.window];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(windowFocusChanged:)
+                                                     name:NSWindowDidResignKeyNotification
+                                                   object:self.window];
+        if (_ui) cui_input_focus(_ui, self.window.isKeyWindow);
+    }
+}
+
+- (void)windowFocusChanged:(NSNotification *)n {
+    (void)n;
+    if (!_ui || _shutDown) return;
+    cui_input_focus(_ui, self.window && self.window.isKeyWindow);
+    [self setNeedsDisplay:YES];
 }
 
 - (BOOL)isFlipped { return YES; }
@@ -345,11 +432,15 @@ static cui_key key_from_keycode(unsigned short code) {
         cui_input_key(_ui, k, true, mods);
     }
     if (!(mods & (CUI_MOD_SUPER | CUI_MOD_CTRL))) {
-        NSString *chars = event.characters;
-        if (chars.length > 0) {
-            unichar ch = [chars characterAtIndex:0];
-            if (ch >= 0x20 && ch != 0x7f && (ch < 0xF700 || ch > 0xF8FF)) {
-                cui_input_text(_ui, chars.UTF8String);
+        if (cui_wants_keyboard(_ui)) {
+            [self interpretKeyEvents:@[event]];
+        } else {
+            NSString *chars = event.characters;
+            if (chars.length > 0) {
+                unichar ch = [chars characterAtIndex:0];
+                if (ch >= 0x20 && ch != 0x7f && (ch < 0xF700 || ch > 0xF8FF)) {
+                    cui_input_text(_ui, chars.UTF8String);
+                }
             }
         }
     }
@@ -363,6 +454,85 @@ static cui_key key_from_keycode(unsigned short code) {
         cui_input_key(_ui, k, false, mods_from_event(event.modifierFlags));
         [self setNeedsDisplay:YES];
     }
+}
+
+/* ---- NSTextInputClient (Vietnamese Telex/VNI & macOS IME support) ---- */
+
+- (void)insertText:(id)string replacementRange:(NSRange)replacementRange {
+    (void)replacementRange;
+    [_markedText setString:@""];
+    _markedSelectedRange = NSMakeRange(0, 0);
+    if (!_ui) return;
+    NSString *str = [string isKindOfClass:[NSAttributedString class]]
+        ? [(NSAttributedString *)string string]
+        : (NSString *)string;
+    if (![str isKindOfClass:[NSString class]] || str.length == 0) return;
+    unichar first = [str characterAtIndex:0];
+    if (first >= 0x20 && first != 0x7f && (first < 0xF700 || first > 0xF8FF)) {
+        const char *utf8 = str.UTF8String;
+        if (utf8 && utf8[0]) {
+            cui_input_text(_ui, utf8);
+            [self setNeedsDisplay:YES];
+        }
+    }
+}
+
+- (void)doCommandBySelector:(SEL)selector {
+    /* Navigation/editing keys are already forwarded via cui_input_key. */
+    (void)selector;
+}
+
+- (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange {
+    (void)replacementRange;
+    NSString *str = [string isKindOfClass:[NSAttributedString class]]
+        ? [(NSAttributedString *)string string]
+        : (NSString *)string;
+    [_markedText setString:[str isKindOfClass:[NSString class]] ? str : @""];
+    _markedSelectedRange = selectedRange;
+}
+
+- (void)unmarkText {
+    [_markedText setString:@""];
+    _markedSelectedRange = NSMakeRange(0, 0);
+}
+
+- (NSRange)selectedRange {
+    return _markedSelectedRange;
+}
+
+- (NSRange)markedRange {
+    if (_markedText.length == 0) return NSMakeRange(NSNotFound, 0);
+    return NSMakeRange(0, _markedText.length);
+}
+
+- (BOOL)hasMarkedText {
+    return _markedText.length > 0;
+}
+
+- (nullable NSAttributedString *)attributedSubstringForProposedRange:(NSRange)range
+                                                        actualRange:(nullable NSRangePointer)actualRange {
+    (void)range;
+    (void)actualRange;
+    return nil;
+}
+
+- (NSArray<NSAttributedStringKey> *)validAttributesForMarkedText {
+    return @[];
+}
+
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(nullable NSRangePointer)actualRange {
+    (void)range;
+    (void)actualRange;
+    NSRect local = NSMakeRect(_imeCaretRect.x, _imeCaretRect.y,
+                              MAX(1.0f, _imeCaretRect.w), MAX(16.0f, _imeCaretRect.h));
+    if (!self.window) return local;
+    NSRect inWin = [self convertRect:local toView:nil];
+    return [self.window convertRectToScreen:inWin];
+}
+
+- (NSUInteger)characterIndexForPoint:(NSPoint)point {
+    (void)point;
+    return NSNotFound;
 }
 
 @end

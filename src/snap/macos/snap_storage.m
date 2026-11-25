@@ -476,6 +476,8 @@ wada_status snap_storage_load_snapshot(snap_storage *st, snap_storage_snapshot *
             snap_layout_set_init_defaults(&out->layouts);
             snap_tray_config_init_defaults(&out->tray);
             out->prefs.paused = wada_settings_int(st->settings, "snap/paused", 0) != 0;
+            out->prefs.hotkeys_enabled = wada_settings_int(st->settings, "snap/hotkeys", 1) != 0;
+            out->prefs.onboarded = wada_settings_int(st->settings, "snap/onboarded", 0) != 0;
             char theme_buf[32] = {0};
             if (wada_settings_get(st->settings, "snap/theme", theme_buf, sizeof theme_buf, NULL) == WADA_OK) {
                 out->prefs.light_theme = (strcmp(theme_buf, "light") == 0);
@@ -608,6 +610,10 @@ wada_status snap_storage_save_prefs(snap_storage *st, const snap_prefs *prefs, w
     dispatch_sync(st->queue, ^{
         rc = wada_settings_set_int(st->settings, "snap/paused", prefs->paused ? 1 : 0, &local_err);
         if (rc != WADA_OK) return;
+        rc = wada_settings_set_int(st->settings, "snap/hotkeys", prefs->hotkeys_enabled ? 1 : 0, &local_err);
+        if (rc != WADA_OK) return;
+        rc = wada_settings_set_int(st->settings, "snap/onboarded", prefs->onboarded ? 1 : 0, &local_err);
+        if (rc != WADA_OK) return;
         rc = wada_settings_set(st->settings, "snap/theme", prefs->light_theme ? "light" : "dark", &local_err);
         if (rc != WADA_OK) return;
         rc = wada_settings_set(st->settings, "snap/lang", prefs->lang[0] ? prefs->lang : "en", &local_err);
@@ -617,6 +623,11 @@ wada_status snap_storage_save_prefs(snap_storage *st, const snap_prefs *prefs, w
 }
 
 wada_status snap_storage_save_layout(snap_storage *st, const snap_layout *layout, wada_err *err) {
+    return snap_storage_save_layout_and_tray(st, layout, NULL, err);
+}
+
+wada_status snap_storage_save_layout_and_tray(snap_storage *st, const snap_layout *layout,
+                                              const snap_tray_config *updated_tray, wada_err *err) {
     if (!st || !layout) return wada_err_set(err, WADA_ERR_INVALID, "save_layout args");
     if (layout->builtin) return wada_err_set(err, WADA_ERR_INVALID, "built-in layouts are not persisted");
     wada_status vst = snap_layout_validate(layout, err);
@@ -630,6 +641,11 @@ wada_status snap_storage_save_layout(snap_storage *st, const snap_layout *layout
         @autoreleasepool {
             NSData *data = json_bytes(encode_layout_dict(layout), false, &local_err);
             if (!data) { rc = WADA_ERR_INVALID; return; }
+            NSData *tray_data = nil;
+            if (updated_tray) {
+                tray_data = json_bytes(encode_tray_dict(updated_tray), false, &local_err);
+                if (!tray_data) { rc = WADA_ERR_INVALID; return; }
+            }
             char key[128];
             snprintf(key, sizeof key, "snap/layout/%s", layout->id);
 
@@ -637,6 +653,9 @@ wada_status snap_storage_save_layout(snap_storage *st, const snap_layout *layout
             rc = st->ops->begin(st->store, WADA_STORE_WRITE, &txn, &local_err);
             if (rc != WADA_OK) return;
             rc = st->ops->put(txn, slice_from_str(key), slice_from_data(data), &local_err);
+            if (rc == WADA_OK && tray_data) {
+                rc = st->ops->put(txn, slice_from_str("snap/tray/config"), slice_from_data(tray_data), &local_err);
+            }
             if (rc != WADA_OK) {
                 st->ops->rollback(txn);
                 return;

@@ -224,6 +224,16 @@ static snap_window_ref *wrap_window(AXUIElementRef win, pid_t pid) {
     return ref;
 }
 
+snap_window_ref *snap_window_retain(const snap_window_ref *ref) {
+    if (!ref || !ref->element) return NULL;
+    snap_window_ref *copy = (snap_window_ref *)calloc(1, sizeof *copy);
+    if (!copy) return NULL;
+    copy->element = (AXUIElementRef)CFRetain(ref->element);
+    copy->pid = ref->pid;
+    copy->stable_id = ref->stable_id;
+    return copy;
+}
+
 void snap_window_release(snap_window_ref *ref) {
     if (!ref) return;
     if (ref->element) CFRelease(ref->element);
@@ -367,16 +377,41 @@ void snap_inventory_capture(const char *salt_hex,
             kCGNullWindowID);
         if (!cgList) return;
 
-        /* Collect unique on-screen owning PIDs (normal window layer 0, excluding Snap itself). */
+        /* Collect on-screen normal-layer windows (owner PID, bounds, optional title hash)
+         * so AX windows from other Spaces are excluded by unambiguous correlation. */
+        enum { MAX_ONSCREEN = 256 };
+        snap_onscreen_window onscreen[MAX_ONSCREEN];
+        int onscreen_count = 0;
         NSMutableSet<NSNumber *> *pids = [NSMutableSet set];
         NSArray *items = (__bridge NSArray *)cgList;
         pid_t myPid = getpid();
         for (NSDictionary *info in items) {
             NSNumber *layer = info[(__bridge id)kCGWindowLayer];
             NSNumber *ownerPid = info[(__bridge id)kCGWindowOwnerPID];
-            if (!layer || layer.intValue != 0 || !ownerPid) continue;
+            NSNumber *alpha = info[(__bridge id)kCGWindowAlpha];
+            NSDictionary *boundsDict = info[(__bridge id)kCGWindowBounds];
+            if (!layer || layer.intValue != 0 || !ownerPid || !boundsDict) continue;
             if (ownerPid.intValue == myPid) continue;
+            if (alpha && alpha.doubleValue <= 0.01) continue;
+
+            CGRect cgBounds = CGRectZero;
+            if (!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)boundsDict, &cgBounds)) {
+                continue;
+            }
+            if (cgBounds.size.width <= 1.0 || cgBounds.size.height <= 1.0) continue;
+
             [pids addObject:ownerPid];
+            if (onscreen_count < MAX_ONSCREEN) {
+                snap_onscreen_window *ow = &onscreen[onscreen_count++];
+                memset(ow, 0, sizeof *ow);
+                ow->owner_pid = (int32_t)ownerPid.intValue;
+                ow->bounds = (snap_rect){cgBounds.origin.x, cgBounds.origin.y,
+                                         cgBounds.size.width, cgBounds.size.height};
+                NSString *cgName = info[(__bridge id)kCGWindowName];
+                if ([cgName isKindOfClass:[NSString class]] && cgName.length > 0 && cgName.UTF8String) {
+                    snap_title_digest(salt_hex, cgName.UTF8String, ow->title_hash);
+                }
+            }
         }
         CFRelease(cgList);
 
@@ -395,13 +430,41 @@ void snap_inventory_capture(const char *salt_hex,
                 if (CFGetTypeID(winsRef) == CFArrayGetTypeID()) {
                     CFArrayRef arr = (CFArrayRef)winsRef;
                     CFIndex n = CFArrayGetCount(arr);
-                    for (CFIndex i = 0; i < n && out_inv->count < SNAP_MAX_GROUP_WINDOWS; i++) {
+
+                    /* Gather eligible AX windows for this app, then correlate against on-screen CG list. */
+                    enum { MAX_APP_WINS = 64 };
+                    AXUIElementRef axEls[MAX_APP_WINS];
+                    snap_ax_candidate cands[MAX_APP_WINS];
+                    bool matched[MAX_APP_WINS];
+                    int cand_count = 0;
+
+                    for (CFIndex i = 0; i < n && cand_count < MAX_APP_WINS; i++) {
                         AXUIElementRef win = (AXUIElementRef)CFArrayGetValueAtIndex(arr, i);
                         set_ax_timeout(win);
                         if (!ax_window_is_eligible(win, pid)) continue;
 
                         snap_rect frame;
                         if (!ax_read_frame(win, &frame)) continue;
+
+                        axEls[cand_count] = win;
+                        memset(&cands[cand_count], 0, sizeof cands[cand_count]);
+                        cands[cand_count].owner_pid = (int32_t)pid;
+                        cands[cand_count].frame = frame;
+
+                        char raw_title[512] = {0};
+                        if (ax_copy_string(win, kAXTitleAttribute, raw_title, sizeof raw_title) && raw_title[0]) {
+                            snap_title_digest(salt_hex, raw_title, cands[cand_count].title_hash);
+                        }
+                        memset(raw_title, 0, sizeof raw_title);
+                        cand_count++;
+                    }
+
+                    snap_correlate_onscreen_windows(cands, cand_count, onscreen, onscreen_count, 4.0, matched);
+
+                    for (int i = 0; i < cand_count && out_inv->count < SNAP_MAX_GROUP_WINDOWS; i++) {
+                        if (!matched[i]) continue;
+                        AXUIElementRef win = axEls[i];
+                        snap_rect frame = cands[i].frame;
 
                         snap_point center = {frame.x + frame.w * 0.5, frame.y + frame.h * 0.5};
                         const snap_display *disp = snap_display_at_point(displays, display_count, center);
@@ -417,13 +480,7 @@ void snap_inventory_capture(const char *salt_hex,
                         snprintf(lw->bundle_id, sizeof lw->bundle_id, "%s", app.bundleIdentifier.UTF8String);
                         ax_copy_string(win, kAXRoleAttribute, lw->role, sizeof lw->role);
                         ax_copy_string(win, kAXIdentifierAttribute, lw->ax_identifier, sizeof lw->ax_identifier);
-
-                        /* Hash title immediately with per-install salt; never retain plain title. */
-                        char raw_title[512] = {0};
-                        if (ax_copy_string(win, kAXTitleAttribute, raw_title, sizeof raw_title) && raw_title[0]) {
-                            snap_title_digest(salt_hex, raw_title, lw->title_hash);
-                        }
-                        memset(raw_title, 0, sizeof raw_title);
+                        snprintf(lw->title_hash, sizeof lw->title_hash, "%s", cands[i].title_hash);
 
                         lw->frame = frame;
                         lw->display_id = disp ? disp->id : 0;

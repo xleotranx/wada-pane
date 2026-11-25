@@ -69,10 +69,13 @@ void snap_paint_sidebar_thumb(cui_ctx *ui, cui_rect r, void *user) {
     cui_draw_text(ui, CUI_FONT_BODY, 13.0f, (cui_vec2){r.x + 74.0f, r.y + 11.0f}, titleCol, displayName, -1);
 
     char meta[64];
-    snprintf(meta, sizeof meta, "%d %s%s",
-             d->layout.zone_count,
-             d->layout.zone_count == 1 ? "zone" : "zones",
-             d->layout.builtin ? " · Built-in" : "");
+    char zone_txt[32];
+    wada_trf(zone_txt, sizeof zone_txt, d->layout.zone_count == 1 ? "%d zone" : "%d zones", d->layout.zone_count);
+    if (d->layout.builtin) {
+        snprintf(meta, sizeof meta, "%s · %s", zone_txt, wada_tr("Built-in"));
+    } else {
+        snprintf(meta, sizeof meta, "%s", zone_txt);
+    }
     cui_draw_text(ui, CUI_FONT_BODY, 11.0f, (cui_vec2){r.x + 74.0f, r.y + 29.0f}, subCol, meta, -1);
 
     if (d->in_tray) {
