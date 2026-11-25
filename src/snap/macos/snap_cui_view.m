@@ -186,7 +186,8 @@ const snap_a11y_item *snap_a11y_at(int index) {
     BOOL _shutDown;
     float _a11yPressX;
     float _a11yPressY;
-    int _a11yPressPhase;     /* 0 idle, 1 moved, 2 down, 3 up */
+    float _a11yPressEndY;
+    int _a11yPressPhase;     /* 0 idle, 1 moved, 2 down, 3 dragged, 4 up */
 }
 
 /* ---- Accessibility ------------------------------------------------------- */
@@ -266,27 +267,65 @@ static NSString *snap_a11y_role_name(int role) {
      * so an index would drift off the control between press and release. */
     _a11yPressX = it->frame.x + it->frame.w * 0.5f;
     _a11yPressY = it->frame.y + it->frame.h * 0.5f;
+    _a11yPressEndY = _a11yPressY;
     _a11yPressPhase = 1;
     [self requestRedraw];
 }
 
-/* Replays a real click over three frames: move, press, release. The same
- * input path the mouse uses, so a VoiceOver press behaves like a click. */
+- (void)a11yDragItemAtIndex:(NSInteger)index byY:(float)dy {
+    if (_a11yPressPhase != 0) return;
+    const snap_a11y_item *it = snap_a11y_at((int)index);
+    if (!it) return;
+    _a11yPressX = it->frame.x + it->frame.w * 0.5f;
+    _a11yPressY = it->frame.y + it->frame.h * 0.5f;
+    _a11yPressEndY = _a11yPressY + dy;
+    _a11yPressPhase = 1;
+    [self requestRedraw];
+}
+
+/* Replays a real click over four frames: move, press, release. A drag adds
+ * the move that happens while the button is held. The same input path the
+ * mouse uses, so an accessibility press behaves like a click. */
 - (void)pumpAccessibilityPress {
     if (_a11yPressPhase == 0 || !_ui) return;
-    cui_input_mouse_move(_ui, _a11yPressX, _a11yPressY);
+    bool dragging = (_a11yPressEndY != _a11yPressY);
 
-    if (_a11yPressPhase == 1) {
-        _a11yPressPhase = 2;
-        [self requestRedraw];
-    } else if (_a11yPressPhase == 2) {
-        cui_input_mouse_button(_ui, CUI_MOUSE_LEFT, true);
-        _a11yPressPhase = 3;
-        [self requestRedraw];
-    } else {
-        cui_input_mouse_button(_ui, CUI_MOUSE_LEFT, false);
-        _a11yPressPhase = 0;
+    /* One input event per frame, like a real pointer: hover, settle, press,
+     * (drag), release. Sending a move and a press in the same frame leaves the
+     * widget without the hover state it checks for. */
+    switch (_a11yPressPhase) {
+        case 1:
+            cui_input_mouse_move(_ui, _a11yPressX, _a11yPressY);
+            _a11yPressPhase = 2;
+            break;
+        case 2:
+            cui_input_mouse_move(_ui, _a11yPressX, _a11yPressY);
+            _a11yPressPhase = 3;
+            break;
+        case 3:
+            cui_input_mouse_button(_ui, CUI_MOUSE_LEFT, true);
+            _a11yPressPhase = 4;
+            break;
+        case 4:
+            if (dragging) {
+                cui_input_mouse_move(_ui, _a11yPressX, _a11yPressEndY);
+                _a11yPressPhase = 5;
+            } else {
+                cui_input_mouse_button(_ui, CUI_MOUSE_LEFT, false);
+                _a11yPressPhase = 0;
+                return;
+            }
+            break;
+        case 5:
+            cui_input_mouse_move(_ui, _a11yPressX, _a11yPressEndY);
+            _a11yPressPhase = 6;
+            break;
+        default:
+            cui_input_mouse_button(_ui, CUI_MOUSE_LEFT, false);
+            _a11yPressPhase = 0;
+            return;
     }
+    [self requestRedraw];
 }
 
 

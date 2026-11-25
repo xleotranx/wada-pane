@@ -61,19 +61,9 @@ int main(int argc, const char *argv[]) {
             @autoreleasepool {
                 wada_scope *sc = wada_scope_create(NULL, "a11y");
                 snap_i18n_register(sc);
-                int presses[8] = {0};
-                int pressCount = 0;
-                if (i + 1 < argc) {
-                    const char *list = argv[i + 1];
-                    while (*list && pressCount < 8) {
-                        presses[pressCount++] = atoi(list);
-                        const char *comma = strchr(list, ',');
-                        if (!comma) break;
-                        list = comma + 1;
-                    }
-                }
+                const char *script = (i + 1 < argc) ? argv[i + 1] : "";
                 int screen = (i + 2 < argc) ? atoi(argv[i + 2]) : 0;
-                snap_settings_a11y_probe(presses, pressCount, screen);
+                snap_settings_a11y_probe(script, screen);
                 wada_scope_destroy(sc);
             }
             return 0;

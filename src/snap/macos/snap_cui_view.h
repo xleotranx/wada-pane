@@ -47,6 +47,9 @@ const snap_a11y_item *snap_a11y_at(int index);
 - (void)setLightTheme:(BOOL)lightTheme;
 - (void)requestRedraw;
 - (void)shutdown;
+/* Replay a drag of one accessibility element by `dy` points (diagnostics). */
+- (void)a11yDragItemAtIndex:(NSInteger)index byY:(float)dy;
+
 /* What the accessibility system will see for the current frame. */
 - (NSArray<NSDictionary *> *)accessibilityTreeSnapshot;
 @end

@@ -52,8 +52,10 @@ typedef struct snap_settings_ui_state {
     const char *tray_id_ptrs[SNAP_MAX_STACKS];
     int tray_count;
     int tray_order[SNAP_MAX_STACKS];
+    cui_rect tray_row_rect[SNAP_MAX_STACKS];   /* last frame's row, for reading order */
 
     bool advanced_open;
+    bool want_add_popover;      /* set by a control drawn after its popover */
     char error_banner[192];
 } snap_settings_ui_state;
 
@@ -286,8 +288,6 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
         cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8) {
             if (lay.builtin) {
                 cui_heading(ui, wada_tr(lay.name), 3);
-                a11y_regf(ui, SNAP_A11Y_TEXT, wada_tr("Built-in"), true, false, "%s, %s",
-                          wada_tr(lay.name), wada_tr("Built-in"));
                 cui_badge(ui, wada_tr("Built-in"));
             } else {
                 if (cui_inline_edit_ex(ui, "lay_name", s->rename_buf, sizeof s->rename_buf,
@@ -329,8 +329,13 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
             char zones[96];
             wada_trf(zones, sizeof zones,
                      lay.zone_count == 1 ? "%d zone" : "%d zones", lay.zone_count);
-            char desc[200];
-            wada_trf(desc, sizeof desc, "%s, %s", layout_display_name(&lay), zones);
+            char desc[220];
+            if (lay.builtin) {
+                wada_trf(desc, sizeof desc, "%s, %s, %s",
+                         layout_display_name(&lay), zones, wada_tr("Built-in"));
+            } else {
+                wada_trf(desc, sizeof desc, "%s, %s", layout_display_name(&lay), zones);
+            }
             a11y_reg(ui, SNAP_A11Y_TEXT, desc, NULL, true, false);
             if (!lay.builtin && lay.zone_count > 0 &&
                 s->selected_zone_idx >= 0 && s->selected_zone_idx < lay.zone_count) {
@@ -602,6 +607,10 @@ static void compose_snapping(cui_ctx *ui, snap_settings_ui_state *s, const snap_
     int pending_template = -1;
     bool pending_new_popover = false;
     bool pending_add_popover = false;
+    if (s->want_add_popover) {
+        s->want_add_popover = false;
+        pending_add_popover = true;
+    }
     char pending_add[SNAP_MAX_ID_BYTES] = {0};
     char pending_remove[SNAP_MAX_ID_BYTES] = {0};
     const char *pending_open = NULL;
@@ -646,12 +655,6 @@ static void compose_snapping(cui_ctx *ui, snap_settings_ui_state *s, const snap_
                                           .variant = CUI_BUTTON_PRIMARY, .size = CUI_SIZE_SM);
                 a11y_reg(ui, SNAP_A11Y_BUTTON, wada_tr("New Layout"), NULL, true, false);
                 if (pressed) pending_new_popover = true;
-            }
-            if (available_count > 0 && s->tray_count == 0) {
-                bool pressed = cui_button(ui, wada_tr("Add layout…"), .icon = CUI_ICON_LIST,
-                                          .variant = CUI_BUTTON_SECONDARY, .size = CUI_SIZE_SM);
-                a11y_reg(ui, SNAP_A11Y_BUTTON, wada_tr("Add layout…"), NULL, true, false);
-                if (pressed) pending_add_popover = true;
             }
         }
 
@@ -720,11 +723,16 @@ static void compose_snapping(cui_ctx *ui, snap_settings_ui_state *s, const snap_
         if (s->tray_count == 0) {
             cui_box(ui, .width = CUI_FILL, .height = CUI_FILL, .radius = 14.0f,
                     .border = 1.0f, .border_color = CUI_COLOR_BORDER_SUBTLE) {
-                if (cui_empty_state_ex(ui, wada_tr("Your tray is empty"), &(cui_empty_opts){
+                const char *empty_action = available_count > 0 ? wada_tr("Add layout…")
+                                                               : wada_tr("New Layout");
+                bool empty_hit = cui_empty_state_ex(ui, wada_tr("Your tray is empty"), &(cui_empty_opts){
                         .icon = CUI_ICON_LAYOUT_DASHBOARD,
                         .description = wada_tr("Add a layout and it appears while you drag a window."),
-                        .action = wada_tr("New Layout")})) {
-                    pending_new_popover = true;
+                        .action = empty_action});
+                a11y_reg(ui, SNAP_A11Y_BUTTON, empty_action, NULL, true, false);
+                if (empty_hit) {
+                    if (available_count > 0) s->want_add_popover = true;
+                    else pending_new_popover = true;
                 }
             }
         } else {
@@ -742,6 +750,19 @@ static void compose_snapping(cui_ctx *ui, snap_settings_ui_state *s, const snap_
                         /* The reorder widget already draws the row: grip, surface and
                          * padding. Content goes straight in, no nested row. */
                         cui_reorder_item_begin(ui, pos);
+                        char meta[96];
+                        wada_trf(meta, sizeof meta,
+                                 lay->zone_count == 1 ? "%d zone" : "%d zones", lay->zone_count);
+                        char item_label[200];
+                        wada_trf(item_label, sizeof item_label, "%s, %s", layout_display_name(lay), meta);
+                        /* Register the row before its buttons so it is read first;
+                         * the rect comes from last frame, which is stable here. */
+                        snap_a11y_add(SNAP_A11Y_TEXT, item_label, NULL,
+                                      s->tray_row_rect[pos], true, false);
+                        char row_box[48];
+                        snprintf(row_box, sizeof row_box, "tray_row_%s", lay->id);
+                        cui_box(ui, .id = row_box, .width = CUI_FILL, .dir = CUI_ROW,
+                                .align = CUI_ALIGN_CENTER, .gap = 10) {
                         snap_tray_item_thumb_data td;
                         td.layout = lay;
                         td.light_theme = snap->prefs.light_theme;
@@ -749,11 +770,6 @@ static void compose_snapping(cui_ctx *ui, snap_settings_ui_state *s, const snap_
                         snprintf(cid, sizeof cid, "t_thumb_%s", lay->id);
                         cui_canvas(ui, cid, CUI_PX(46), CUI_PX(28), snap_paint_tray_item_thumb, &td, sizeof td);
 
-                        char meta[96];
-                        wada_trf(meta, sizeof meta,
-                                 lay->zone_count == 1 ? "%d zone" : "%d zones", lay->zone_count);
-                        char item_label[200];
-                        wada_trf(item_label, sizeof item_label, "%s, %s", layout_display_name(lay), meta);
 
                         cui_column(ui, .gap = 0) {
                             cui_text(ui, layout_display_name(lay), .font = CUI_FONT_MEDIUM, .size = 13);
@@ -775,6 +791,8 @@ static void compose_snapping(cui_ctx *ui, snap_settings_ui_state *s, const snap_
                         a11y_regf(ui, SNAP_A11Y_BUTTON, NULL, true, false, "%s %s",
                                   wada_tr("Remove from tray"), layout_display_name(lay));
                         if (remove_hit) snprintf(pending_remove, sizeof pending_remove, "%s", lay->id);
+                        }
+                        s->tray_row_rect[pos] = cui_get_rect(ui, cui_make_id(ui, row_box));
                         cui_reorder_item_end(ui);
                     }
                 if (cui_reorder_end(ui)) {
@@ -1254,7 +1272,7 @@ static void settings_compose(cui_ctx *ui, void *user) {
 @end
 
 
-void snap_settings_a11y_probe(const int *presses, int pressCount, int screenIndex) {
+void snap_settings_a11y_probe(const char *script, int screenIndex) {
     @autoreleasepool {
         NSWindow *win = [[NSWindow alloc]
             initWithContentRect:NSMakeRect(0, 0, 780, 640)
@@ -1268,7 +1286,9 @@ void snap_settings_a11y_probe(const int *presses, int pressCount, int screenInde
         st.active_tab = (screenIndex == 1) ? SNAP_SETTINGS_TAB_GENERAL : SNAP_SETTINGS_TAB_SNAPPING;
         if (screenIndex >= 2) {
             st.screen = SNAP_SCREEN_EDITOR;
-            snprintf(st.edit_id, sizeof st.edit_id, "custom.dev");
+            const char *which = getenv("WADA_SHOT_EDIT");
+            snprintf(st.edit_id, sizeof st.edit_id, "%s",
+                     (which && which[0]) ? which : "custom.dev");
         }
 
         SnapCuiView *view = [[SnapCuiView alloc] initWithFrame:NSMakeRect(0, 0, 780, 640)
@@ -1296,35 +1316,67 @@ void snap_settings_a11y_probe(const int *presses, int pressCount, int screenInde
                    [e[@"frame"] UTF8String]);
         }
 
-        if (presses && pressCount > 0) {
-            int seqLen = pressCount;
+        if (script && script[0]) {
             NSBitmapImageRep *rep2 = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
-            for (int step = 0; step < seqLen; step++) {
-                NSArray<NSDictionary *> *now = [view accessibilityTreeSnapshot];
-                int idx = presses[step];
-                if (idx < 0 || (NSUInteger)idx >= now.count) {
-                    printf("press [%d]: out of range (%lu elements)\n", idx, (unsigned long)now.count);
-                    break;
+            const char *cursor = script;
+            int step = 0;
+            while (*cursor && step < 12) {
+                int idx = -1;
+                float dy = 0.0f;
+                bool drag = false;
+                if (strncmp(cursor, "drag:", 5) == 0) {
+                    drag = true;
+                    cursor += 5;
+                    idx = atoi(cursor);
+                    const char *c2 = strchr(cursor, ':');
+                    if (c2) dy = strtof(c2 + 1, NULL);
+                } else if (strncmp(cursor, "click:", 6) == 0) {
+                    cursor += 6;
+                    idx = atoi(cursor);
+                } else {
+                    idx = atoi(cursor);
                 }
-                NSArray *kids = [view accessibilityChildren];
-                NSAccessibilityElement *el = kids[(NSUInteger)idx];
-                printf("\npress [%d] %s  frame=%s screen=%s\n", idx,
-                       [el.accessibilityLabel UTF8String],
-                       [now[(NSUInteger)idx][@"frame"] UTF8String],
-                       [NSStringFromRect(el.accessibilityFrame) UTF8String]);
-                BOOL ok = [el accessibilityPerformPress];
-                for (int i = 0; i < 10; i++) {
+
+                printf("\n--- step %d: %s %d%s%.0f\n", step++, drag ? "drag" : "click", idx,
+                       drag ? " by " : "", drag ? dy : 0.0f);
+                printf("order before: ");
+                for (int i = 0; i < st.tray_count; i++) printf("%s ", st.tray_ids[i]);
+                printf("\nstored tray:  ");
+                for (int i = 0; i < stub.snapshot->tray.stack_count; i++) {
+                    printf("%s ", stub.snapshot->tray.stacks[i].layout_ids[0]);
+                }
+                printf("\n");
+
+                if (drag) [view a11yDragItemAtIndex:idx byY:dy];
+                else {
+                    NSArray *kids = [view accessibilityChildren];
+                    NSAccessibilityElement *el = (NSUInteger)idx < kids.count ? kids[(NSUInteger)idx] : nil;
+                    if (!el) { printf("  no element %d\n", idx); break; }
+                    printf("  pressing %s\n", [el.accessibilityLabel UTF8String]);
+                    [el accessibilityPerformPress];
+                }
+                for (int i = 0; i < 14; i++) {
                     [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep2];
                 }
-                printf("  returned %d; tab %d; light %d; tray %d\n",
-                       ok, st.active_tab, stub.snapshot->prefs.light_theme, st.tray_count);
-                NSArray<NSDictionary *> *after = [view accessibilityTreeSnapshot];
-                for (NSUInteger i = 0; i < after.count; i++) {
-                    NSDictionary *e = after[i];
-                    printf("  [%2lu] %-14s %-42s %s\n", (unsigned long)i,
-                           [e[@"role"] UTF8String], [e[@"label"] UTF8String],
-                           [e[@"value"] UTF8String]);
+
+                printf("state: tab=%d screen=%d light=%d tray=%d\n", st.active_tab,
+                       st.screen, stub.snapshot->prefs.light_theme, st.tray_count);
+                printf("order after:  ");
+                for (int i = 0; i < st.tray_count; i++) printf("%s ", st.tray_ids[i]);
+                printf("\nstored tray:  ");
+                for (int i = 0; i < stub.snapshot->tray.stack_count; i++) {
+                    printf("%s ", stub.snapshot->tray.stacks[i].layout_ids[0]);
                 }
+                printf("\n");
+
+                const char *comma = strchr(cursor, ',');
+                if (!comma) break;
+                cursor = comma + 1;
+            }
+            printf("\nfinal tree:\n");
+            for (NSDictionary *e in [view accessibilityTreeSnapshot]) {
+                printf("  %-14s %-44s %s\n", [e[@"role"] UTF8String],
+                       [e[@"label"] UTF8String], [e[@"value"] UTF8String]);
             }
         }
     }
