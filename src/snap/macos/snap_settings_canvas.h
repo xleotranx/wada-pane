@@ -37,8 +37,15 @@ typedef struct snap_tray_preview_data {
     bool light_theme;
 } snap_tray_preview_data;
 
+typedef struct snap_stack_item_thumb_data {
+    snap_layout layout;
+    bool is_front;
+    bool light_theme;
+} snap_stack_item_thumb_data;
+
 void snap_paint_sidebar_thumb(cui_ctx *ui, cui_rect r, void *user);
 void snap_paint_tray_preview_canvas(cui_ctx *ui, cui_rect r, void *user);
+void snap_paint_stack_item_thumb(cui_ctx *ui, cui_rect r, void *user);
 void snap_paint_grid_canvas(cui_ctx *ui, cui_rect r, void *user);
 int snap_detect_zone_edges(float mx, float my, float cw, float ch, const snap_zone *z);
 

@@ -94,6 +94,13 @@ static const wada_i18n_pair k_snap_strings[] = {
     {"Move Up", "Lên trên"},
     {"Move Down", "Xuống dưới"},
     {"Add Stack", "Thêm ngăn"},
+    {"Stack %d", "Ngăn %d"},
+    {"%d stacked", "%d chồng lớp"},
+    {"Hidden", "Đang ẩn"},
+    {"Choose layout to add", "Chọn bố cục để thêm"},
+    {"Stack another layout", "Chồng thêm bố cục"},
+    {"Set Front", "Đưa lên"},
+    {"Move to front", "Đưa lên trước"},
 
     /* Groups */
     {"Capture Current Windows", "Lưu các cửa sổ hiện tại"},

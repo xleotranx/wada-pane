@@ -83,6 +83,12 @@ void snap_paint_sidebar_thumb(cui_ctx *ui, cui_rect r, void *user) {
     }
 }
 
+void snap_paint_stack_item_thumb(cui_ctx *ui, cui_rect r, void *user) {
+    const snap_stack_item_thumb_data *d = (const snap_stack_item_thumb_data *)user;
+    if (!d) return;
+    draw_mini_layout(ui, r, &d->layout, d->is_front, d->light_theme);
+}
+
 void snap_paint_tray_preview_canvas(cui_ctx *ui, cui_rect r, void *user) {
     const snap_tray_preview_data *d = (const snap_tray_preview_data *)user;
     if (!d) return;
@@ -96,40 +102,54 @@ void snap_paint_tray_preview_canvas(cui_ctx *ui, cui_rect r, void *user) {
     if (vis <= 0) return;
 
     float cardW = 104.0f;
-    float cardH = 62.0f;
-    float gap = 12.0f;
+    float cardH = 60.0f;
+    float gap = 16.0f;
     float totalW = vis * cardW + (vis - 1) * gap;
-    if (totalW > r.w - 32.0f) {
-        cardW = fmaxf(56.0f, (r.w - 32.0f - (vis - 1) * gap) / (float)vis);
+    if (totalW > r.w - 48.0f) {
+        cardW = fmaxf(56.0f, (r.w - 48.0f - (vis - 1) * gap) / (float)vis);
         totalW = vis * cardW + (vis - 1) * gap;
     }
 
-    float pillW = totalW + 24.0f;
-    float pillH = cardH + 34.0f;
+    float pillW = totalW + 28.0f;
+    float pillH = cardH + 38.0f;
     float px = r.x + (r.w - pillW) * 0.5f;
     float py = r.y + (r.h - pillH) * 0.5f;
 
-    cui_color pillBg = d->light_theme ? snap_rgba(255, 255, 255, 235) : snap_rgba(34, 38, 46, 245);
-    cui_color pillBorder = d->light_theme ? snap_rgba(202, 208, 220, 255) : snap_rgba(68, 74, 88, 255);
+    cui_color pillBg = d->light_theme ? snap_rgba(255, 255, 255, 242) : snap_rgba(32, 36, 44, 245);
+    cui_color pillBorder = d->light_theme ? snap_rgba(202, 208, 220, 255) : snap_rgba(64, 70, 84, 255);
     cui_draw_rect_border(ui, (cui_rect){px, py, pillW, pillH}, snap_corners(14.0f), pillBg, pillBorder, 1.0f);
 
     cui_color labelCol = d->light_theme ? snap_rgba(71, 85, 105, 255) : snap_rgba(186, 198, 218, 255);
+    cui_color rearBg = d->light_theme ? snap_rgba(226, 232, 240, 255) : snap_rgba(40, 44, 54, 255);
+    cui_color rearBorder = d->light_theme ? snap_rgba(190, 199, 214, 255) : snap_rgba(72, 79, 94, 255);
+    cui_color badgeBg = d->light_theme ? snap_rgba(37, 99, 235, 235) : snap_rgba(59, 130, 246, 235);
+    cui_color badgeTxt = snap_rgba(255, 255, 255, 255);
+
     for (int s = 0; s < vis; s++) {
         if (d->tray.stacks[s].count <= 0) continue;
         int li = snap_layout_find(&d->layouts, d->tray.stacks[s].layout_ids[0]);
         if (li < 0) continue;
-        float cx = px + 12.0f + s * (cardW + gap);
-        float cy = py + 10.0f;
+        float cx = px + 14.0f + s * (cardW + gap);
+        float cy = py + 12.0f;
+
+        /* Subtle rear-card peek when a stack holds multiple layouts */
+        if (d->tray.stacks[s].count > 1) {
+            cui_rect rearR = {cx + 4.0f, cy - 4.0f, cardW - 8.0f, 10.0f};
+            cui_draw_rect_border(ui, rearR, snap_corners(4.0f), rearBg, rearBorder, 1.0f);
+        }
+
         draw_mini_layout(ui, (cui_rect){cx, cy, cardW, cardH}, &d->layouts.items[li], false, d->light_theme);
 
-        char cap[64];
-        const char *nm = d->layouts.items[li].builtin ? wada_tr(d->layouts.items[li].name) : d->layouts.items[li].name;
         if (d->tray.stacks[s].count > 1) {
-            snprintf(cap, sizeof cap, "%s (+%d)", nm, d->tray.stacks[s].count - 1);
-        } else {
-            snprintf(cap, sizeof cap, "%s", nm);
+            char btxt[16];
+            snprintf(btxt, sizeof btxt, "+%d", d->tray.stacks[s].count - 1);
+            cui_rect br = {cx + cardW - 25.0f, cy + 4.0f, 21.0f, 16.0f};
+            cui_draw_rect_border(ui, br, snap_corners(8.0f), badgeBg, badgeBg, 0.0f);
+            cui_draw_text(ui, CUI_FONT_MEDIUM, 9.5f, (cui_vec2){br.x + 4.5f, br.y + 2.5f}, badgeTxt, btxt, -1);
         }
-        cui_draw_text(ui, CUI_FONT_BODY, 10.5f, (cui_vec2){cx + 2.0f, cy + cardH + 5.0f}, labelCol, cap, -1);
+
+        const char *nm = d->layouts.items[li].builtin ? wada_tr(d->layouts.items[li].name) : d->layouts.items[li].name;
+        cui_draw_text(ui, CUI_FONT_BODY, 11.0f, (cui_vec2){cx + 2.0f, cy + cardH + 6.0f}, labelCol, nm, -1);
     }
 }
 

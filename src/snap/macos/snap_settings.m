@@ -606,23 +606,35 @@ static void compose_layouts_tab(cui_ctx *ui, snap_settings_ui_state *s, const sn
     }
 }
 
+static bool stack_contains_layout(const snap_tray_stack *st, const char *layout_id) {
+    if (!st || !layout_id) return false;
+    for (int k = 0; k < st->count; k++) {
+        if (strcmp(st->layout_ids[k], layout_id) == 0) return true;
+    }
+    return false;
+}
+
 static void compose_tray_tab(cui_ctx *ui, snap_settings_ui_state *s, const snap_storage_snapshot *snap) {
     snap_tray_config tray = snap->tray;
     bool draftChanged = false;
     bool immediateChanged = false;
 
-    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .gap = 14, .scroll_y = true) {
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .gap = 16, .scroll_y = true) {
         /* Visual tray preview card */
         snap_tray_preview_data pv;
         pv.layouts = snap->layouts;
         pv.tray = tray;
         pv.light_theme = snap->prefs.light_theme;
-        cui_canvas(ui, "tray_visual_preview", CUI_FILL, CUI_PX(126), snap_paint_tray_preview_canvas, &pv, sizeof pv);
+        cui_canvas(ui, "tray_visual_preview", CUI_FILL, CUI_PX(116), snap_paint_tray_preview_canvas, &pv, sizeof pv);
 
         cui_row(ui, .width = CUI_FILL, .gap = 16, .align = CUI_ALIGN_START) {
-            /* Left card: geometry sliders */
-            cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 12) {
-                cui_label(ui, wada_tr("Tray Placement"));
+            /* Left card: geometry & preview controls */
+            cui_card(ui, .width = CUI_GROW(0.90f), .pad = 16, .gap = 12) {
+                cui_row(ui, .width = CUI_FILL, .min_height = 30.0f, .align = CUI_ALIGN_CENTER) {
+                    cui_text(ui, wada_tr("Tray Placement"), .font = CUI_FONT_MEDIUM, .size = 15,
+                             .color = CUI_COLOR_FOREGROUND);
+                }
+                cui_separator(ui);
 
                 float vfrac = (float)tray.vertical_fraction * 100.0f;
                 if (cui_slider(ui, wada_tr("Vertical Position"), &vfrac, 2.0f, 80.0f,
@@ -652,132 +664,216 @@ static void compose_tray_tab(cui_ctx *ui, snap_settings_ui_state *s, const snap_
                     draftChanged = true;
                 }
 
+                cui_separator(ui);
+
                 bool preview = [s->agent isTrayPreviewVisible];
                 if (cui_switch(ui, wada_tr("Preview Tray on Desktop"), &preview)) {
                     [s->agent setTrayPreviewVisible:preview];
                 }
             }
 
-            /* Right card: stack order & explicit layout picker for stacking */
-            cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 10) {
-                const char *layoutNames[SNAP_MAX_LAYOUTS];
+            /* Right card: grouped tray stack slots with thumbnails & contextual layout pickers */
+            cui_card(ui, .width = CUI_GROW(1.15f), .pad = 16, .gap = 10) {
                 int layCount = snap->layouts.count;
-                for (int i = 0; i < layCount; i++) {
-                    layoutNames[i] = snap->layouts.items[i].builtin
-                        ? wada_tr(snap->layouts.items[i].name)
-                        : snap->layouts.items[i].name;
-                }
-                if (s->tray_add_layout_idx < 0 || s->tray_add_layout_idx >= layCount) {
-                    s->tray_add_layout_idx = 0;
-                }
-                const char *pickedId = (layCount > 0)
-                    ? snap->layouts.items[s->tray_add_layout_idx].id
-                    : SNAP_BUILTIN_FILL_ID;
 
-                cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN, .align = CUI_ALIGN_CENTER) {
-                    cui_label(ui, wada_tr("Tray Stacks"));
+                cui_row(ui, .width = CUI_FILL, .min_height = 30.0f, .justify = CUI_JUSTIFY_BETWEEN,
+                        .align = CUI_ALIGN_CENTER, .gap = 8) {
+                    cui_row(ui, .gap = 8, .align = CUI_ALIGN_CENTER) {
+                        cui_text(ui, wada_tr("Tray Stacks"), .font = CUI_FONT_MEDIUM, .size = 15,
+                                 .color = CUI_COLOR_FOREGROUND);
+                        char countBadge[24];
+                        snprintf(countBadge, sizeof countBadge, "%d", tray.stack_count);
+                        cui_badge(ui, countBadge, .tone = CUI_TONE_NEUTRAL, .size = CUI_SIZE_SM);
+                    }
+
+                    bool canAddStack = (tray.stack_count < SNAP_MAX_STACKS && layCount > 0);
                     if (cui_button(ui, wada_tr("Add Stack"), .icon = CUI_ICON_PLUS,
-                                   .variant = CUI_BUTTON_SECONDARY, .size = CUI_SIZE_SM)) {
-                        if (tray.stack_count < SNAP_MAX_STACKS) {
-                            tray.stacks[tray.stack_count].count = 1;
-                            snprintf(tray.stacks[tray.stack_count].layout_ids[0], SNAP_MAX_ID_BYTES,
-                                     "%s", pickedId);
-                            tray.stack_count++;
-                            if (tray.visible_stacks < tray.stack_count && tray.stack_count <= 8) {
-                                tray.visible_stacks = tray.stack_count;
+                                   .variant = CUI_BUTTON_PRIMARY, .size = CUI_SIZE_SM,
+                                   .disabled = !canAddStack)) {
+                        cui_popover_toggle(ui, "tray_add_stack_pop");
+                    }
+                    cui_popover(ui, "tray_add_stack_pop", .placement = CUI_PLACE_BOTTOM_END,
+                                .width = 216, .pad = 6, .gap = 2) {
+                        cui_text(ui, wada_tr("Choose layout to add"), .size = 11, .font = CUI_FONT_MEDIUM,
+                                 .color = CUI_COLOR_TEXT_MUTED);
+                        cui_gap(ui, 4);
+                        for (int i = 0; i < layCount; i++) {
+                            const snap_layout *lay = &snap->layouts.items[i];
+                            const char *lname = lay->builtin ? wada_tr(lay->name) : lay->name;
+                            cui_push_id_int(ui, i);
+                            if (cui_menu_item_ex(ui, lname, &(cui_menu_item_opts){.icon = CUI_ICON_LAYERS})) {
+                                if (tray.stack_count < SNAP_MAX_STACKS) {
+                                    tray.stacks[tray.stack_count].count = 1;
+                                    snprintf(tray.stacks[tray.stack_count].layout_ids[0], SNAP_MAX_ID_BYTES,
+                                             "%s", lay->id);
+                                    tray.stack_count++;
+                                    if (tray.visible_stacks < tray.stack_count && tray.stack_count <= 8) {
+                                        tray.visible_stacks = tray.stack_count;
+                                    }
+                                    s->error_banner[0] = '\0';
+                                    immediateChanged = true;
+                                }
+                                cui_popover_close(ui, "tray_add_stack_pop");
                             }
-                            immediateChanged = true;
+                            cui_pop_id(ui);
                         }
                     }
                 }
 
-                if (layCount > 0) {
-                    cui_select(ui, "##tray_pick_layout", layoutNames, layCount, &s->tray_add_layout_idx,
-                               .label = wada_tr("Layout to Add"), .width = CUI_FILL);
-                }
+                cui_separator(ui);
 
                 if (s->error_banner[0]) {
-                    cui_text(ui, s->error_banner, .color = cui_rgba(235, 75, 75, 255));
+                    cui_text(ui, s->error_banner, .size = 12, .color = CUI_COLOR_DANGER);
                 }
 
                 for (int st = 0; st < tray.stack_count; st++) {
-                    char stackHdr[32];
-                    snprintf(stackHdr, sizeof stackHdr, "#%d", st + 1);
-                    cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN, .align = CUI_ALIGN_CENTER) {
-                        cui_muted(ui, stackHdr);
-                        cui_row(ui, .gap = 4) {
-                            char id_up[32], id_dn[32], id_add[32], id_rm[32];
-                            snprintf(id_up, sizeof id_up, "%s##su%d", CUI_ICON_ARROW_UP, st);
-                            snprintf(id_dn, sizeof id_dn, "%s##sd%d", CUI_ICON_ARROW_DOWN, st);
-                            snprintf(id_add, sizeof id_add, "+##sa%d", st);
-                            snprintf(id_rm, sizeof id_rm, "%s##sr%d", CUI_ICON_X, st);
-                            if (st > 0 && cui_button(ui, id_up, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) {
-                                snap_tray_stack tmp = tray.stacks[st - 1];
-                                tray.stacks[st - 1] = tray.stacks[st];
-                                tray.stacks[st] = tmp;
-                                immediateChanged = true;
+                    cui_push_id_int(ui, st);
+                    bool stackHidden = (st >= tray.visible_stacks);
+                    int itemCount = tray.stacks[st].count;
+
+                    cui_box(ui, .width = CUI_FILL, .bg = CUI_COLOR_SURFACE_MUTED,
+                            .border = 1.0f, .border_color = CUI_COLOR_BORDER_SUBTLE,
+                            .radius = 12.0f, .pad_x = 12.0f, .pad_y = 8.0f, .gap = 4.0f) {
+                        /* Stack header: de-emphasized slot label + aligned action controls */
+                        cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN,
+                                .align = CUI_ALIGN_CENTER, .gap = 8) {
+                            cui_row(ui, .gap = 6, .align = CUI_ALIGN_CENTER) {
+                                char stackTitle[32];
+                                wada_trf(stackTitle, sizeof stackTitle, "Stack %d", st + 1);
+                                cui_text(ui, stackTitle, .font = CUI_FONT_MEDIUM, .size = 11,
+                                         .color = CUI_COLOR_TEXT_MUTED);
+                                if (itemCount > 1) {
+                                    char stMeta[32];
+                                    wada_trf(stMeta, sizeof stMeta, "%d stacked", itemCount);
+                                    cui_text(ui, stMeta, .size = 11, .color = CUI_COLOR_TEXT_MUTED);
+                                }
+                                if (stackHidden) {
+                                    cui_badge(ui, wada_tr("Hidden"), .tone = CUI_TONE_WARNING, .size = CUI_SIZE_SM);
+                                }
                             }
-                            if (st + 1 < tray.stack_count &&
-                                cui_button(ui, id_dn, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) {
-                                snap_tray_stack tmp = tray.stacks[st + 1];
-                                tray.stacks[st + 1] = tray.stacks[st];
-                                tray.stacks[st] = tmp;
-                                immediateChanged = true;
-                            }
-                            if (tray.stacks[st].count < SNAP_MAX_STACK_ITEMS && layCount > 0 &&
-                                cui_button(ui, id_add, .variant = CUI_BUTTON_SECONDARY, .size = CUI_SIZE_SM)) {
-                                wada_err serr;
-                                wada_err_clear(&serr);
-                                if (snap_tray_stack_add_layout(&tray, st, pickedId, &snap->layouts, &serr) == WADA_OK) {
-                                    s->error_banner[0] = '\0';
+
+                            cui_row(ui, .gap = 2, .align = CUI_ALIGN_CENTER) {
+                                if (cui_icon_button(ui, CUI_ICON_ARROW_UP, .variant = CUI_BUTTON_GHOST,
+                                                    .size = CUI_SIZE_SM, .disabled = (st == 0),
+                                                    .tooltip = wada_tr("Move Up"))) {
+                                    snap_tray_stack tmp = tray.stacks[st - 1];
+                                    tray.stacks[st - 1] = tray.stacks[st];
+                                    tray.stacks[st] = tmp;
                                     immediateChanged = true;
-                                } else {
-                                    snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_tr(wada_err_msg(&serr)));
+                                }
+                                if (cui_icon_button(ui, CUI_ICON_ARROW_DOWN, .variant = CUI_BUTTON_GHOST,
+                                                    .size = CUI_SIZE_SM, .disabled = (st + 1 >= tray.stack_count),
+                                                    .tooltip = wada_tr("Move Down"))) {
+                                    snap_tray_stack tmp = tray.stacks[st + 1];
+                                    tray.stacks[st + 1] = tray.stacks[st];
+                                    tray.stacks[st] = tmp;
+                                    immediateChanged = true;
+                                }
+
+                                char popId[40];
+                                snprintf(popId, sizeof popId, "tray_stack_add_%d", st);
+                                bool canStackMore = (itemCount < SNAP_MAX_STACK_ITEMS && layCount > 0);
+                                if (cui_icon_button(ui, CUI_ICON_PLUS, .variant = CUI_BUTTON_GHOST,
+                                                    .size = CUI_SIZE_SM, .disabled = !canStackMore,
+                                                    .tooltip = wada_tr("Stack another layout"))) {
+                                    cui_popover_toggle(ui, popId);
+                                }
+                                cui_popover(ui, popId, .placement = CUI_PLACE_BOTTOM_END,
+                                            .width = 216, .pad = 6, .gap = 2) {
+                                    cui_text(ui, wada_tr("Stack another layout"), .size = 11, .font = CUI_FONT_MEDIUM,
+                                             .color = CUI_COLOR_TEXT_MUTED);
+                                    cui_gap(ui, 4);
+                                    for (int i = 0; i < layCount; i++) {
+                                        const snap_layout *lay = &snap->layouts.items[i];
+                                        const char *lname = lay->builtin ? wada_tr(lay->name) : lay->name;
+                                        bool exists = stack_contains_layout(&tray.stacks[st], lay->id);
+                                        cui_push_id_int(ui, i);
+                                        if (cui_menu_item_ex(ui, lname,
+                                                             &(cui_menu_item_opts){.checked = exists,
+                                                                                   .disabled = exists})) {
+                                            wada_err serr;
+                                            wada_err_clear(&serr);
+                                            if (snap_tray_stack_add_layout(&tray, st, lay->id, &snap->layouts, &serr) == WADA_OK) {
+                                                s->error_banner[0] = '\0';
+                                                immediateChanged = true;
+                                            } else {
+                                                snprintf(s->error_banner, sizeof s->error_banner, "%s",
+                                                         wada_tr(wada_err_msg(&serr)));
+                                            }
+                                            cui_popover_close(ui, popId);
+                                        }
+                                        cui_pop_id(ui);
+                                    }
                                 }
                             }
-                            if (tray.stack_count > 1 &&
-                                cui_button(ui, id_rm, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) {
-                                for (int j = st; j + 1 < tray.stack_count; j++) tray.stacks[j] = tray.stacks[j + 1];
-                                tray.stack_count--;
-                                immediateChanged = true;
-                                break;
+                        }
+
+                        /* Layout items inside this stack */
+                        for (int k = 0; k < tray.stacks[st].count; k++) {
+                            if (k > 0) cui_separator(ui);
+                            cui_push_id_int(ui, k);
+
+                            int li = snap_layout_find(&snap->layouts, tray.stacks[st].layout_ids[k]);
+                            const char *lname = (li >= 0)
+                                ? (snap->layouts.items[li].builtin ? wada_tr(snap->layouts.items[li].name)
+                                                                   : snap->layouts.items[li].name)
+                                : tray.stacks[st].layout_ids[k];
+
+                            cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN,
+                                    .align = CUI_ALIGN_CENTER, .gap = 8) {
+                                cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 10) {
+                                    if (li >= 0) {
+                                        snap_stack_item_thumb_data td;
+                                        td.layout = snap->layouts.items[li];
+                                        td.is_front = (k == 0);
+                                        td.light_theme = snap->prefs.light_theme;
+                                        char tid[48];
+                                        snprintf(tid, sizeof tid, "st_thumb_%d_%d", st, k);
+                                        cui_canvas(ui, tid, CUI_PX(38), CUI_PX(24),
+                                                   snap_paint_stack_item_thumb, &td, sizeof td);
+                                    }
+
+                                    cui_text(ui, lname,
+                                             .font = (k == 0) ? CUI_FONT_MEDIUM : CUI_FONT_BODY,
+                                             .size = 13,
+                                             .color = (k == 0) ? CUI_COLOR_FOREGROUND : CUI_COLOR_TEXT_SECONDARY,
+                                             .nowrap = true);
+
+                                    if (itemCount > 1 && k == 0) {
+                                        cui_badge(ui, wada_tr("Front"), .tone = CUI_TONE_ACCENT, .size = CUI_SIZE_SM);
+                                    }
+                                }
+
+                                cui_row(ui, .gap = 2, .align = CUI_ALIGN_CENTER) {
+                                    if (k > 0) {
+                                        char id_front[48];
+                                        snprintf(id_front, sizeof id_front, "%s##sf_%d_%d", wada_tr("Set Front"), st, k);
+                                        if (cui_button(ui, id_front, .icon = CUI_ICON_ARROW_UP,
+                                                       .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM,
+                                                       .tooltip = wada_tr("Move to front"))) {
+                                            if (snap_tray_stack_promote_item(&tray, st, k, NULL) == WADA_OK) {
+                                                immediateChanged = true;
+                                            }
+                                        }
+                                    }
+
+                                    bool canRemove = (tray.stacks[st].count > 1 || tray.stack_count > 1);
+                                    if (cui_icon_button(ui, CUI_ICON_X, .variant = CUI_BUTTON_GHOST,
+                                                        .size = CUI_SIZE_SM, .disabled = !canRemove,
+                                                        .tooltip = wada_tr("Remove"))) {
+                                        if (snap_tray_stack_remove_item(&tray, st, k, NULL) == WADA_OK) {
+                                            immediateChanged = true;
+                                        }
+                                    }
+                                }
                             }
+
+                            cui_pop_id(ui);
+                            if (immediateChanged) break;
                         }
                     }
 
-                    /* Per-layout items inside this stack (promote rear to front or remove item) */
-                    for (int k = 0; k < tray.stacks[st].count; k++) {
-                        int li = snap_layout_find(&snap->layouts, tray.stacks[st].layout_ids[k]);
-                        const char *lname = (li >= 0)
-                            ? (snap->layouts.items[li].builtin ? wada_tr(snap->layouts.items[li].name)
-                                                               : snap->layouts.items[li].name)
-                            : tray.stacks[st].layout_ids[k];
-                        char itemLabel[160];
-                        snprintf(itemLabel, sizeof itemLabel, "   %s%s", k == 0 ? "• " : "↳ ", lname);
-
-                        char id_front[48], id_del[48];
-                        snprintf(id_front, sizeof id_front, "%s##sf_%d_%d", wada_tr("Front"), st, k);
-                        snprintf(id_del, sizeof id_del, "%s##sk_%d_%d", CUI_ICON_X, st, k);
-
-                        cui_row(ui, .width = CUI_FILL, .justify = CUI_JUSTIFY_BETWEEN, .align = CUI_ALIGN_CENTER) {
-                            cui_text(ui, itemLabel, .nowrap = true);
-                            cui_row(ui, .gap = 4) {
-                                if (k > 0 && cui_button(ui, id_front, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) {
-                                    if (snap_tray_stack_promote_item(&tray, st, k, NULL) == WADA_OK) {
-                                        immediateChanged = true;
-                                        break;
-                                    }
-                                }
-                                if ((tray.stacks[st].count > 1 || tray.stack_count > 1) &&
-                                    cui_button(ui, id_del, .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM)) {
-                                    if (snap_tray_stack_remove_item(&tray, st, k, NULL) == WADA_OK) {
-                                        immediateChanged = true;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    cui_pop_id(ui);
                     if (immediateChanged) break;
                 }
             }
@@ -1124,6 +1220,10 @@ static void settings_compose(cui_ctx *ui, void *user) {
     custom.zones[1] = (snap_zone){"z2", 8, 0, 4, 6};
     custom.zones[2] = (snap_zone){"z3", 8, 6, 4, 6};
     snap_layout_set_upsert(&_snap.layouts, &custom, NULL);
+
+    /* Stack 2 holds two layouts so screenshots verify both single and stacked states */
+    _snap.tray.stacks[1].count = 2;
+    snprintf(_snap.tray.stacks[1].layout_ids[1], SNAP_MAX_ID_BYTES, "custom.dev");
 
     _snap.tray.stacks[2].count = 1;
     snprintf(_snap.tray.stacks[2].layout_ids[0], SNAP_MAX_ID_BYTES, "custom.dev");
