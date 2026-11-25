@@ -5,8 +5,8 @@ A lightweight, native macOS menu-bar window snapping utility built in C99, Objec
 ## Features
 
 - **Drag-to-Snap Overlay**: Dragging a standard window reveals a frosted-glass layout tray on the active display. Hovering a zone previews the destination; releasing snaps the window. Ordinary clicks, text selection, tab dragging, and window resizes stay native.
-- **Custom 12×12 Layout Editor**: Create, duplicate, rename, and delete layouts visually by dragging/resizing on the grid, with numeric `X / Y / W / H` steppers, **Add Zone**, Quick Templates, and keyboard editing (`Arrows` move, `Shift+Arrows` resize, `Tab` cycle, `Delete` remove).
-- **Stacked Layout Tray**: Organize layouts into ordered stacks with rear-layout hover dwell promotion, configurable vertical placement, window gap, dwell timing, and visible stack count.
+- **Screen-Shaped Layout Editor**: Arrange zones by dragging on a canvas shaped like your display — drag a zone to move it, drag its edge to resize, drag empty space to add one. New layouts start from Full, Halves, Thirds, Main + Side, or Quarters. Built-in layouts are read-only; **Duplicate** makes an editable copy.
+- **Ordered Layout Tray**: The layouts in your tray appear, in order, while you drag a window. Reorder them by dragging, remove one with a click, and see exactly where the tray will appear in the live preview.
 - **Window Groups**: Capture eligible on-screen windows in the current desktop context (correlating `CGWindowList` with Accessibility to avoid cross-Space leakage) and restore them deterministically without storing plain window titles or paths.
 - **Global Keyboard Shortcuts & Undo**: Snap the focused window, move it to the next display, or undo the last snap from anywhere.
 - **Local-First Storage & JSON Transfer**: Persists preferences, custom layouts, tray settings, and local groups in `~/Library/Application Support/Wada Snap/wada.db`. Export and import custom layouts and tray configuration via bounded versioned JSON (`wada-snap-config.json`).
