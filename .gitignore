@@ -1,0 +1,13 @@
+.DS_Store
+build/
+*.xcodeproj
+*.xcworkspace
+*.o
+*.a
+*.dylib
+*.app
+*.dSYM
+*.db
+*.db-wal
+*.db-shm
+wada.lock

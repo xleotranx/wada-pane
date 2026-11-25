@@ -1,0 +1,368 @@
+#import "snap_cui_view.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void install_macos_fallback_font(cui_ctx *ui) {
+    static const char *const paths[] = {
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/Library/Fonts/Arial Unicode.ttf"
+    };
+    for (size_t i = 0; i < sizeof paths / sizeof paths[0]; i++) {
+        cui_font font = cui_font_load_file(ui, paths[i]);
+        if (font < 0) continue;
+        for (int role = CUI_FONT_BODY; role <= CUI_FONT_MONO; role++) {
+            cui_font_add_fallback(ui, role, font);
+        }
+        return;
+    }
+}
+
+static int mods_from_event(NSEventModifierFlags flags) {
+    int m = 0;
+    if (flags & NSEventModifierFlagShift) m |= CUI_MOD_SHIFT;
+    if (flags & NSEventModifierFlagControl) m |= CUI_MOD_CTRL;
+    if (flags & NSEventModifierFlagOption) m |= CUI_MOD_ALT;
+    if (flags & NSEventModifierFlagCommand) m |= CUI_MOD_SUPER;
+    return m;
+}
+
+static cui_key key_from_keycode(unsigned short code) {
+    switch (code) {
+        case 48: return CUI_KEY_TAB;
+        case 36: case 76: return CUI_KEY_ENTER;
+        case 53: return CUI_KEY_ESCAPE;
+        case 51: return CUI_KEY_BACKSPACE;
+        case 117: return CUI_KEY_DELETE;
+        case 49: return CUI_KEY_SPACE;
+        case 123: return CUI_KEY_LEFT;
+        case 124: return CUI_KEY_RIGHT;
+        case 126: return CUI_KEY_UP;
+        case 125: return CUI_KEY_DOWN;
+        case 115: return CUI_KEY_HOME;
+        case 119: return CUI_KEY_END;
+        case 116: return CUI_KEY_PAGE_UP;
+        case 121: return CUI_KEY_PAGE_DOWN;
+        case 0: return CUI_KEY_A;
+        case 11: return CUI_KEY_B;
+        case 8: return CUI_KEY_C;
+        case 2: return CUI_KEY_D;
+        case 14: return CUI_KEY_E;
+        case 3: return CUI_KEY_F;
+        case 5: return CUI_KEY_G;
+        case 4: return CUI_KEY_H;
+        case 34: return CUI_KEY_I;
+        case 38: return CUI_KEY_J;
+        case 40: return CUI_KEY_K;
+        case 37: return CUI_KEY_L;
+        case 46: return CUI_KEY_M;
+        case 45: return CUI_KEY_N;
+        case 31: return CUI_KEY_O;
+        case 35: return CUI_KEY_P;
+        case 12: return CUI_KEY_Q;
+        case 15: return CUI_KEY_R;
+        case 1: return CUI_KEY_S;
+        case 17: return CUI_KEY_T;
+        case 32: return CUI_KEY_U;
+        case 9: return CUI_KEY_V;
+        case 13: return CUI_KEY_W;
+        case 7: return CUI_KEY_X;
+        case 16: return CUI_KEY_Y;
+        case 6: return CUI_KEY_Z;
+        case 29: return CUI_KEY_0;
+        case 18: return CUI_KEY_1;
+        case 19: return CUI_KEY_2;
+        case 20: return CUI_KEY_3;
+        case 21: return CUI_KEY_4;
+        case 23: return CUI_KEY_5;
+        case 22: return CUI_KEY_6;
+        case 26: return CUI_KEY_7;
+        case 28: return CUI_KEY_8;
+        case 25: return CUI_KEY_9;
+        case 27: return CUI_KEY_MINUS;
+        case 24: return CUI_KEY_EQUAL;
+        case 43: return CUI_KEY_COMMA;
+        case 47: return CUI_KEY_PERIOD;
+        case 44: return CUI_KEY_SLASH;
+        default: return CUI_KEY_NONE;
+    }
+}
+
+@implementation SnapCuiView {
+    cui_ctx *_ui;
+    cui_sw_renderer *_sw;
+    snap_cui_compose_fn _composeFn;
+    void *_userData;
+    uint8_t *_pixels;
+    int _pixelW;
+    int _pixelH;
+    NSTimer *_wakeupTimer;
+    CFTimeInterval _lastFrameTime;
+    NSTrackingArea *_trackingArea;
+    BOOL _shutDown;
+}
+
+- (instancetype)initWithFrame:(NSRect)frame
+                   lightTheme:(BOOL)lightTheme
+                    composeFn:(snap_cui_compose_fn)composeFn
+                     userData:(void *)userData {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+
+    _composeFn = composeFn;
+    _userData = userData;
+    _sw = cui_sw_create();
+    cui_sw_set_threads(_sw, 2);
+
+    cui_ctx_desc desc;
+    memset(&desc, 0, sizeof desc);
+    desc.renderer = cui_sw_iface(_sw);
+    desc.theme = lightTheme ? CUI_THEME_LIGHT : CUI_THEME_DARK;
+    desc.accent = CUI_ACCENT_BLUE;
+
+    _ui = cui_create(&desc);
+    if (_ui) {
+        install_macos_fallback_font(_ui);
+    }
+    _lastFrameTime = CACurrentMediaTime();
+    return self;
+}
+
+- (void)dealloc {
+    [self shutdown];
+}
+
+- (void)shutdown {
+    if (_shutDown) return;
+    _shutDown = YES;
+    [_wakeupTimer invalidate];
+    _wakeupTimer = nil;
+    if (_ui) {
+        cui_destroy(_ui);
+        _ui = NULL;
+    }
+    if (_sw) {
+        cui_sw_destroy(_sw);
+        _sw = NULL;
+    }
+    free(_pixels);
+    _pixels = NULL;
+    _pixelW = 0;
+    _pixelH = 0;
+}
+
+- (BOOL)isFlipped { return YES; }
+- (BOOL)acceptsFirstResponder { return YES; }
+
+- (void)setLightTheme:(BOOL)lightTheme {
+    if (!_ui) return;
+    cui_set_theme(_ui, lightTheme ? CUI_THEME_LIGHT : CUI_THEME_DARK);
+    [self requestRedraw];
+}
+
+- (void)requestRedraw {
+    if (_shutDown) return;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_trackingArea) {
+        [self removeTrackingArea:_trackingArea];
+        _trackingArea = nil;
+    }
+    NSTrackingAreaOptions opts = NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
+                                 NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
+    _trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds options:opts owner:self userInfo:nil];
+    [self addTrackingArea:_trackingArea];
+}
+
+- (void)scheduleWakeup {
+    [_wakeupTimer invalidate];
+    _wakeupTimer = nil;
+    if (!_ui || _shutDown) return;
+
+    if (cui_needs_redraw(_ui)) {
+        __weak typeof(self) weakSelf = self;
+        _wakeupTimer = [NSTimer scheduledTimerWithTimeInterval:(1.0 / 60.0)
+                                                       repeats:NO
+                                                         block:^(NSTimer * _Nonnull t) {
+            (void)t;
+            [weakSelf setNeedsDisplay:YES];
+        }];
+        return;
+    }
+
+    float next = cui_next_wakeup(_ui);
+    if (next >= 0.0f) {
+        double delay = next < 0.016f ? 0.016 : (double)next;
+        __weak typeof(self) weakSelf = self;
+        _wakeupTimer = [NSTimer scheduledTimerWithTimeInterval:delay
+                                                       repeats:NO
+                                                         block:^(NSTimer * _Nonnull t) {
+            (void)t;
+            [weakSelf setNeedsDisplay:YES];
+        }];
+    }
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    if (!_ui || !_sw || _shutDown) return;
+
+    NSRect bounds = self.bounds;
+    if (bounds.size.width <= 1.0 || bounds.size.height <= 1.0) return;
+
+    CGFloat scale = self.window ? self.window.backingScaleFactor : 2.0;
+    if (scale <= 0.0) scale = 1.0;
+
+    int pw = (int)llround(bounds.size.width * scale);
+    int ph = (int)llround(bounds.size.height * scale);
+    if (pw <= 0 || ph <= 0) return;
+
+    if (pw != _pixelW || ph != _pixelH || !_pixels) {
+        free(_pixels);
+        _pixels = (uint8_t *)calloc((size_t)pw * (size_t)ph * 4u, 1);
+        _pixelW = pw;
+        _pixelH = ph;
+        if (!_pixels) return;
+    }
+
+    CFTimeInterval now = CACurrentMediaTime();
+    float dt = (float)(now - _lastFrameTime);
+    if (dt < 0.0f || dt > 0.1f) dt = 1.0f / 60.0f;
+    _lastFrameTime = now;
+
+    cui_set_viewport(_ui, (float)bounds.size.width, (float)bounds.size.height, (float)scale);
+    cui_begin_frame(_ui, dt);
+    if (_composeFn) {
+        _composeFn(_ui, _userData);
+    }
+    cui_end_frame(_ui);
+
+    const cui_draw_data *dd = cui_get_draw_data(_ui);
+    int stride = pw * 4;
+    cui_sw_render(_sw, dd, _pixels, pw, ph, stride, CUI_SW_RGBA);
+
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, _pixels, (size_t)stride * (size_t)ph, NULL);
+    CGImageRef img = CGImageCreate((size_t)pw, (size_t)ph, 8, 32, (size_t)stride, cs,
+                                   kCGBitmapByteOrderDefault | kCGImageAlphaPremultipliedLast,
+                                   provider, NULL, false, kCGRenderingIntentDefault);
+
+    CGContextRef cg = [[NSGraphicsContext currentContext] CGContext];
+    if (cg && img) {
+        CGContextSaveGState(cg);
+        /* Flip back because SnapCuiView isFlipped = YES */
+        CGContextTranslateCTM(cg, 0.0, bounds.size.height);
+        CGContextScaleCTM(cg, 1.0, -1.0);
+        CGContextDrawImage(cg, CGRectMake(0, 0, bounds.size.width, bounds.size.height), img);
+        CGContextRestoreGState(cg);
+    }
+
+    if (img) CGImageRelease(img);
+    CGDataProviderRelease(provider);
+    CGColorSpaceRelease(cs);
+
+    [self scheduleWakeup];
+}
+
+/* ---- Input forwarding ---- */
+
+- (NSPoint)localPointFromEvent:(NSEvent *)event {
+    return [self convertPoint:event.locationInWindow fromView:nil];
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    if (!_ui) return;
+    NSPoint p = [self localPointFromEvent:event];
+    cui_input_mouse_move(_ui, (float)p.x, (float)p.y);
+    [self setNeedsDisplay:YES];
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    [self mouseMoved:event];
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    (void)event;
+    if (!_ui) return;
+    cui_input_mouse_leave(_ui);
+    [self setNeedsDisplay:YES];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    if (!_ui) return;
+    [self.window makeFirstResponder:self];
+    NSPoint p = [self localPointFromEvent:event];
+    cui_input_mouse_move(_ui, (float)p.x, (float)p.y);
+    cui_input_mouse_button(_ui, CUI_MOUSE_LEFT, true);
+    [self setNeedsDisplay:YES];
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    if (!_ui) return;
+    NSPoint p = [self localPointFromEvent:event];
+    cui_input_mouse_move(_ui, (float)p.x, (float)p.y);
+    cui_input_mouse_button(_ui, CUI_MOUSE_LEFT, false);
+    [self setNeedsDisplay:YES];
+}
+
+- (void)rightMouseDown:(NSEvent *)event {
+    if (!_ui) return;
+    NSPoint p = [self localPointFromEvent:event];
+    cui_input_mouse_move(_ui, (float)p.x, (float)p.y);
+    cui_input_mouse_button(_ui, CUI_MOUSE_RIGHT, true);
+    [self setNeedsDisplay:YES];
+}
+
+- (void)rightMouseUp:(NSEvent *)event {
+    if (!_ui) return;
+    NSPoint p = [self localPointFromEvent:event];
+    cui_input_mouse_move(_ui, (float)p.x, (float)p.y);
+    cui_input_mouse_button(_ui, CUI_MOUSE_RIGHT, false);
+    [self setNeedsDisplay:YES];
+}
+
+- (void)scrollWheel:(NSEvent *)event {
+    if (!_ui) return;
+    float dx = (float)event.scrollingDeltaX;
+    float dy = (float)event.scrollingDeltaY;
+    if (event.hasPreciseScrollingDeltas) {
+        dx *= 0.15f;
+        dy *= 0.15f;
+    }
+    cui_input_scroll(_ui, dx, dy);
+    [self setNeedsDisplay:YES];
+}
+
+- (void)keyDown:(NSEvent *)event {
+    if (!_ui) return;
+    cui_key k = key_from_keycode(event.keyCode);
+    int mods = mods_from_event(event.modifierFlags);
+    if (k != CUI_KEY_NONE) {
+        cui_input_key(_ui, k, true, mods);
+    }
+    if (!(mods & (CUI_MOD_SUPER | CUI_MOD_CTRL))) {
+        NSString *chars = event.characters;
+        if (chars.length > 0) {
+            unichar ch = [chars characterAtIndex:0];
+            if (ch >= 0x20 && ch != 0x7f && (ch < 0xF700 || ch > 0xF8FF)) {
+                cui_input_text(_ui, chars.UTF8String);
+            }
+        }
+    }
+    [self setNeedsDisplay:YES];
+}
+
+- (void)keyUp:(NSEvent *)event {
+    if (!_ui) return;
+    cui_key k = key_from_keycode(event.keyCode);
+    if (k != CUI_KEY_NONE) {
+        cui_input_key(_ui, k, false, mods_from_event(event.modifierFlags));
+        [self setNeedsDisplay:YES];
+    }
+}
+
+@end

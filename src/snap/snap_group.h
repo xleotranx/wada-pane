@@ -1,0 +1,94 @@
+/* Wada Snap — portable window group capture filtering and restore planning.
+ *
+ * Pure C99: takes a live window inventory and display list, produces a
+ * deterministic restore plan without performing any OS window mutations.
+ */
+#ifndef SNAP_GROUP_H
+#define SNAP_GROUP_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "snap_layout.h"
+
+#define SNAP_MAX_GROUPS             64
+#define SNAP_MAX_GROUP_WINDOWS      64
+#define SNAP_BUNDLE_ID_CAP          128
+#define SNAP_ROLE_CAP               64
+#define SNAP_AX_ID_CAP              128
+#define SNAP_TITLE_HASH_CAP         65 /* 64 hex chars + NUL */
+
+typedef struct snap_group_entry {
+    char bundle_id[SNAP_BUNDLE_ID_CAP];
+    char role[SNAP_ROLE_CAP];
+    char ax_identifier[SNAP_AX_ID_CAP]; /* optional stable AX identifier */
+    char title_hash[SNAP_TITLE_HASH_CAP]; /* locally salted digest; never plain title */
+    snap_rect norm_frame;               /* normalized [0,1] relative to display visible_frame */
+    char display_descriptor[96];
+    uint32_t display_id;
+} snap_group_entry;
+
+typedef struct snap_group {
+    char id[SNAP_MAX_ID_BYTES];
+    char name[SNAP_MAX_NAME_BYTES];
+    int window_count;
+    snap_group_entry windows[SNAP_MAX_GROUP_WINDOWS];
+} snap_group;
+
+typedef struct snap_live_window {
+    uint64_t live_id;
+    char bundle_id[SNAP_BUNDLE_ID_CAP];
+    char role[SNAP_ROLE_CAP];
+    char ax_identifier[SNAP_AX_ID_CAP];
+    char title_hash[SNAP_TITLE_HASH_CAP];
+    snap_rect frame;
+    uint32_t display_id;
+    bool eligible;
+} snap_live_window;
+
+typedef enum snap_restore_action_kind {
+    SNAP_RESTORE_MOVE = 0,
+    SNAP_RESTORE_SKIPPED_MISSING = 1,
+    SNAP_RESTORE_SKIPPED_AMBIGUOUS = 2
+} snap_restore_action_kind;
+
+typedef struct snap_restore_item {
+    int entry_index;
+    snap_restore_action_kind kind;
+    uint64_t live_id;
+    uint32_t target_display_id;
+    snap_rect target_frame;
+    bool fallback_to_primary;
+} snap_restore_item;
+
+typedef struct snap_restore_plan {
+    int count;
+    int matched_count;
+    int skipped_missing;
+    int skipped_ambiguous;
+    snap_restore_item items[SNAP_MAX_GROUP_WINDOWS];
+} snap_restore_plan;
+
+/* Capture helper: populates `out_group` from eligible live windows.
+ * Returns number of captured windows; sets *out_skipped if non-NULL. */
+int snap_group_capture(const char *id,
+                       const char *name,
+                       const snap_live_window *live,
+                       int live_count,
+                       const snap_display *displays,
+                       int display_count,
+                       snap_group *out_group,
+                       int *out_skipped);
+
+/* Deterministic restore planning: builds the complete match plan before any move. */
+void snap_group_plan_restore(const snap_group *group,
+                             const snap_live_window *live,
+                             int live_count,
+                             const snap_display *displays,
+                             int display_count,
+                             snap_restore_plan *out_plan);
+
+/* Salted SHA-256 hex digest helper (pure C99, no OpenSSL/CommonCrypto needed). */
+void snap_title_digest(const char *salt_hex, const char *title_utf8, char out_hex[SNAP_TITLE_HASH_CAP]);
+
+#endif /* SNAP_GROUP_H */
