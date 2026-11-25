@@ -251,7 +251,7 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
 
 - (void)handleRemoteActivate:(NSNotification *)n {
     (void)n;
-    [self openSettingsOnTab:SNAP_SETTINGS_TAB_LAYOUTS];
+    [self openSettingsOnTab:SNAP_SETTINGS_TAB_SNAPPING];
 }
 
 - (void)handleScreenChange:(NSNotification *)n {
@@ -373,8 +373,8 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
 
     [menu addItem:[NSMenuItem separatorItem]];
 
-    NSMenuItem *saveGrp = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Save Window Group…")]
-                                                     action:@selector(menuOpenGroups:) keyEquivalent:@""];
+    NSMenuItem *saveGrp = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Save Window Group")]
+                                                     action:@selector(menuCaptureGroup:) keyEquivalent:@""];
     saveGrp.target = self;
     [menu addItem:saveGrp];
 
@@ -394,6 +394,20 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
             gi.target = self;
             gi.representedObject = [NSString stringWithUTF8String:g->id];
             [sub addItem:gi];
+        }
+
+        /* Deleting a group is a menu action, not a settings pane. */
+        [sub addItem:[NSMenuItem separatorItem]];
+        for (int i = 0; i < _snapshot.groups.count; i++) {
+            const snap_group *g = &_snapshot.groups.items[i];
+            NSString *title = [NSString stringWithFormat:@"%@ %@",
+                               [NSString stringWithUTF8String:wada_tr("Delete")],
+                               [NSString stringWithUTF8String:g->name]];
+            NSMenuItem *di = [[NSMenuItem alloc] initWithTitle:title
+                                                        action:@selector(menuDeleteGroup:) keyEquivalent:@""];
+            di.target = self;
+            di.representedObject = [NSString stringWithUTF8String:g->id];
+            [sub addItem:di];
         }
     }
     restoreMenuItem.submenu = sub;
@@ -424,8 +438,19 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
 }
 
 - (void)menuTogglePause:(id)sender { (void)sender; [self setPaused:!_snapshot.prefs.paused]; }
-- (void)menuOpenSettings:(id)sender { (void)sender; [self openSettingsOnTab:SNAP_SETTINGS_TAB_LAYOUTS]; }
-- (void)menuOpenGroups:(id)sender { (void)sender; [self openSettingsOnTab:SNAP_SETTINGS_TAB_GROUPS]; }
+- (void)menuOpenSettings:(id)sender { (void)sender; [self openSettingsOnTab:SNAP_SETTINGS_TAB_SNAPPING]; }
+- (void)menuCaptureGroup:(id)sender {
+    (void)sender;
+    char name[64];
+    wada_trf(name, sizeof name, "Workspace %d", _snapshot.groups.count + 1);
+    [self captureGroupWithName:name];
+}
+
+- (void)menuDeleteGroup:(NSMenuItem *)sender {
+    NSString *gid = sender.representedObject;
+    if (gid) [self deleteGroupWithId:gid.UTF8String];
+    [self rebuildMenu];
+}
 - (void)menuOpenPermissions:(id)sender { (void)sender; [self openSettingsOnTab:SNAP_SETTINGS_TAB_GENERAL]; }
 - (void)menuQuit:(id)sender { (void)sender; [NSApp terminate:nil]; }
 

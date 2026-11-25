@@ -1,4 +1,4 @@
-/* Wada Snap — Settings window with embedded CUI 1.4.0 layout editor & controls. */
+/* Wada Snap — Settings: two panes, Snapping and General, drawn with CUI. */
 #ifndef SNAP_SETTINGS_H
 #define SNAP_SETTINGS_H
 
@@ -7,10 +7,8 @@
 @class SnapAgent;
 
 enum {
-    SNAP_SETTINGS_TAB_LAYOUTS = 0,
-    SNAP_SETTINGS_TAB_TRAY = 1,
-    SNAP_SETTINGS_TAB_GROUPS = 2,
-    SNAP_SETTINGS_TAB_GENERAL = 3
+    SNAP_SETTINGS_TAB_SNAPPING = 0,
+    SNAP_SETTINGS_TAB_GENERAL = 1
 };
 
 @interface SnapSettingsController : NSObject <NSWindowDelegate>

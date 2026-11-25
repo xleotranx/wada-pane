@@ -15,6 +15,7 @@ static const wada_i18n_pair k_snap_strings[] = {
     {"Snap Focused Window (Right Half)", "Gắn cửa sổ đang chọn (Nửa phải)"},
     {"Snap Focused Window (Top Half)", "Gắn cửa sổ đang chọn (Nửa trên)"},
     {"Snap Focused Window (Bottom Half)", "Gắn cửa sổ đang chọn (Nửa dưới)"},
+    {"Snap Focused Window (Halves)", "Gắn cửa sổ đang chọn (Nửa màn hình)"},
     {"Center Focused Window", "Căn giữa cửa sổ đang chọn"},
     {"Move Focused Window to Next Display", "Chuyển cửa sổ sang màn hình tiếp theo"},
     {"Quick Snap", "Gắn nhanh"},
@@ -135,7 +136,31 @@ static const wada_i18n_pair k_snap_strings[] = {
     {"Need at least two displays to move window.", "Cần ít nhất hai màn hình để chuyển cửa sổ."},
     {"Storage Status", "Trạng thái lưu trữ"},
     {"Window could only be partly arranged (clamped by app).", "Cửa sổ chỉ có thể sắp xếp một phần (giới hạn bởi ứng dụng)."},
-    {"Window arrangement failed and could not be fully restored.", "Sắp xếp cửa sổ thất bại và không thể khôi phục hoàn toàn."}
+    {"Window arrangement failed and could not be fully restored.", "Sắp xếp cửa sổ thất bại và không thể khôi phục hoàn toàn."},
+
+    /* Two-pane settings */
+    {"Settings", "Cài đặt"},
+    {"Snapping", "Gắn cửa sổ"},
+    {"In your tray", "Trong khay của bạn"},
+    {"Drag to reorder", "Kéo để sắp xếp"},
+    {"Start from", "Bắt đầu từ"},
+    {"Full", "Toàn màn hình"},
+    {"Custom Layout", "Bố cục tùy chỉnh"},
+    {"Remove from tray", "Gỡ khỏi khay"},
+    {"Your tray is empty", "Khay của bạn đang trống"},
+    {"Add a layout and it appears while you drag a window.", "Thêm bố cục để nó xuất hiện khi bạn kéo cửa sổ."},
+    {"Add a layout and it appears here while you drag a window.", "Thêm bố cục để nó xuất hiện ở đây khi bạn kéo cửa sổ."},
+    {"Drag a zone to move it, drag its edge to resize, drag empty space to add one.", "Kéo vùng để di chuyển, kéo cạnh để đổi kích thước, kéo vùng trống để thêm vùng."},
+    {"Delete zone", "Xóa vùng"},
+    {"Built-in layouts can't be changed. Duplicate one to make it yours.", "Bố cục mặc định không thể sửa. Nhân bản để tạo bản của bạn."},
+    {"Duplicate this layout to arrange windows your own way.", "Nhân bản bố cục này để sắp xếp cửa sổ theo ý bạn."},
+    {"Advanced", "Nâng cao"},
+    {"Drag a window toward the edge of the screen. The tray appears and you drop the window on a layout.", "Kéo cửa sổ về mép màn hình. Khay bố cục hiện ra và bạn thả cửa sổ vào một bố cục."},
+    {"Wada Snap needs Accessibility to arrange windows.", "Wada Snap cần quyền Trợ năng để sắp xếp cửa sổ."},
+    {"Wada Snap needs Input Monitoring to see window drags.", "Wada Snap cần quyền Giám sát nhập liệu để nhận diện thao tác kéo."},
+    {"Save Window Group", "Lưu nhóm cửa sổ"},
+    {"Workspace %d", "Không gian làm việc %d"},
+    {"Delete %s", "Xóa %s"}
 };
 
 wada_status snap_i18n_register(wada_scope *owner) {

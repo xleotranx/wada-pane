@@ -1,4 +1,4 @@
-/* Wada Snap — CUI canvas painters for the 12x12 layout editor, sidebar thumbnails, and tray preview. */
+/* Wada Snap — CUI canvas painters for the layout editor, tray list thumbnails, and tray preview. */
 #ifndef SNAP_SETTINGS_CANVAS_H
 #define SNAP_SETTINGS_CANVAS_H
 
@@ -12,6 +12,29 @@ enum {
     SNAP_EDGE_BOTTOM = 1 << 3
 };
 
+/* The screen rectangle a layout is arranged on, letterboxed inside the canvas.
+ * Painter and hit-testing share this so a drag lands where the pixels are. */
+typedef struct snap_canvas_geo {
+    cui_rect screen;   /* 16:10 display area */
+    float cell_w;
+    float cell_h;
+} snap_canvas_geo;
+
+snap_canvas_geo snap_canvas_geometry(cui_rect canvas);
+
+typedef struct snap_tray_item_thumb_data {
+    const snap_layout *layout;
+    bool light_theme;
+} snap_tray_item_thumb_data;
+
+typedef struct snap_tray_hero_data {
+    const snap_layout_set *layouts;      /* borrowed from the snapshot */
+    const snap_tray_config *tray;        /* borrowed from the snapshot */
+    const char *const *ids;              /* ordered tray ids, borrowed */
+    int id_count;
+    bool light_theme;
+} snap_tray_hero_data;
+
 typedef struct snap_grid_canvas_data {
     snap_layout layout;
     int selected_zone;
@@ -22,30 +45,12 @@ typedef struct snap_grid_canvas_data {
     snap_zone draft_zone;
     bool draft_valid;
     bool light_theme;
+    bool readonly;               /* built-in: no grips, no edits */
+    bool dragging;               /* a zone is being moved or resized */
 } snap_grid_canvas_data;
 
-typedef struct snap_thumb_data {
-    snap_layout layout;
-    bool selected;
-    bool in_tray;
-    bool light_theme;
-} snap_thumb_data;
-
-typedef struct snap_tray_preview_data {
-    snap_layout_set layouts;
-    snap_tray_config tray;
-    bool light_theme;
-} snap_tray_preview_data;
-
-typedef struct snap_stack_item_thumb_data {
-    snap_layout layout;
-    bool is_front;
-    bool light_theme;
-} snap_stack_item_thumb_data;
-
-void snap_paint_sidebar_thumb(cui_ctx *ui, cui_rect r, void *user);
-void snap_paint_tray_preview_canvas(cui_ctx *ui, cui_rect r, void *user);
-void snap_paint_stack_item_thumb(cui_ctx *ui, cui_rect r, void *user);
+void snap_paint_tray_item_thumb(cui_ctx *ui, cui_rect r, void *user);
+void snap_paint_tray_hero(cui_ctx *ui, cui_rect r, void *user);
 void snap_paint_grid_canvas(cui_ctx *ui, cui_rect r, void *user);
 int snap_detect_zone_edges(float mx, float my, float cw, float ch, const snap_zone *z);
 
