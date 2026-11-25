@@ -18,7 +18,13 @@ enum {
 - (void)closeAndRelease;
 @end
 
-/* Renders all 4 Settings tabs to PNGs in `outDir` using the exact CUI software renderer. */
+/* Renders every Settings screen to PNGs in `outDir` using the exact CUI
+ * software renderer. */
 BOOL snap_settings_render_screenshots(const char *outDir, BOOL lightTheme);
+
+/* Prints what the accessibility system sees for the Snapping pane, then (when
+ * `pressIndex` is in range) presses that element and presses again to report
+ * whether the click landed. Diagnostics only: never called by the app. */
+void snap_settings_a11y_probe(const int *presses, int pressCount, int screenIndex);
 
 #endif /* SNAP_SETTINGS_H */

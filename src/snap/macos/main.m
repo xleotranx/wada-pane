@@ -11,6 +11,7 @@
 #include "wada.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef WADA_SNAP_VERSION_STRING
@@ -55,6 +56,27 @@ int main(int argc, const char *argv[]) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--doctor") == 0) {
             return run_doctor();
+        }
+        if (strcmp(argv[i], "--a11y-probe") == 0) {
+            @autoreleasepool {
+                wada_scope *sc = wada_scope_create(NULL, "a11y");
+                snap_i18n_register(sc);
+                int presses[8] = {0};
+                int pressCount = 0;
+                if (i + 1 < argc) {
+                    const char *list = argv[i + 1];
+                    while (*list && pressCount < 8) {
+                        presses[pressCount++] = atoi(list);
+                        const char *comma = strchr(list, ',');
+                        if (!comma) break;
+                        list = comma + 1;
+                    }
+                }
+                int screen = (i + 2 < argc) ? atoi(argv[i + 2]) : 0;
+                snap_settings_a11y_probe(presses, pressCount, screen);
+                wada_scope_destroy(sc);
+            }
+            return 0;
         }
         if (strcmp(argv[i], "--render-screenshots") == 0 && i + 1 < argc) {
             @autoreleasepool {

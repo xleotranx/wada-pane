@@ -103,6 +103,71 @@ static void apply_cui_cursor(cui_cursor cur) {
     [ns set];
 }
 
+
+/* ---- Accessibility recorder ---------------------------------------------- */
+
+static snap_a11y_item g_a11y[SNAP_A11Y_MAX_ITEMS];
+static int g_a11y_count;
+
+void snap_a11y_begin(void) {
+    g_a11y_count = 0;
+}
+
+bool snap_a11y_add(int role, const char *label, const char *value,
+                   cui_rect frame, bool enabled, bool selected) {
+    if (g_a11y_count >= SNAP_A11Y_MAX_ITEMS) return false;
+    if (!label) label = "";
+    if (!value) value = "";
+    if (frame.w < 1.0f || frame.h < 1.0f) return false;
+    snap_a11y_item *it = &g_a11y[g_a11y_count];
+    memset(it, 0, sizeof *it);
+    it->role = role;
+    snprintf(it->label, sizeof it->label, "%s", label);
+    snprintf(it->value, sizeof it->value, "%s", value);
+    it->frame = frame;
+    it->enabled = enabled;
+    it->selected = selected;
+    g_a11y_count++;
+    return true;
+}
+
+int snap_a11y_count(void) { return g_a11y_count; }
+
+const snap_a11y_item *snap_a11y_at(int index) {
+    if (index < 0 || index >= g_a11y_count) return NULL;
+    return &g_a11y[index];
+}
+
+/* ---- Accessibility element ------------------------------------------------ */
+
+@class SnapCuiView;
+
+/* Private to this file: the press replay the element forwards to. */
+@interface SnapCuiView (SnapA11yPress)
+- (void)a11yPressItemAtIndex:(NSInteger)index;
+@end
+
+@interface SnapA11yElement : NSAccessibilityElement
+@property (nonatomic, weak) SnapCuiView *owner;
+@property (nonatomic) NSInteger itemIndex;
+@end
+
+
+@implementation SnapA11yElement
+- (BOOL)accessibilityPerformPress {
+    SnapCuiView *owner = self.owner;
+    if (!owner) return NO;
+    [owner a11yPressItemAtIndex:self.itemIndex];
+    return YES;
+}
+
+- (NSArray<NSString *> *)accessibilityActionNames {
+    NSString *role = self.accessibilityRole;
+    if ([role isEqualToString:NSAccessibilityStaticTextRole]) return @[];
+    return @[NSAccessibilityPressAction];
+}
+@end
+
 @implementation SnapCuiView {
     cui_ctx *_ui;
     cui_sw_renderer *_sw;
@@ -119,7 +184,111 @@ static void apply_cui_cursor(cui_cursor cur) {
     NSMutableString *_markedText;
     NSRange _markedSelectedRange;
     BOOL _shutDown;
+    float _a11yPressX;
+    float _a11yPressY;
+    int _a11yPressPhase;     /* 0 idle, 1 moved, 2 down, 3 up */
 }
+
+/* ---- Accessibility ------------------------------------------------------- */
+
+static NSString *snap_a11y_role_name(int role) {
+    switch (role) {
+        case SNAP_A11Y_BUTTON: return NSAccessibilityButtonRole;
+        case SNAP_A11Y_CHECKBOX: return NSAccessibilityCheckBoxRole;
+        case SNAP_A11Y_RADIO: return NSAccessibilityRadioButtonRole;
+        case SNAP_A11Y_TEXTFIELD: return NSAccessibilityTextFieldRole;
+        case SNAP_A11Y_SLIDER: return NSAccessibilitySliderRole;
+        default: return NSAccessibilityStaticTextRole;
+    }
+}
+
+- (BOOL)isAccessibilityElement { return NO; }
+
+- (NSString *)accessibilityRole { return NSAccessibilityGroupRole; }
+
+- (NSRect)screenRectForCuiRect:(cui_rect)r {
+    NSRect local = NSMakeRect(r.x, r.y, r.w, r.h);
+    NSRect inWindow = [self convertRect:local toView:nil];
+    NSWindow *w = self.window;
+    return w ? [w convertRectToScreen:inWindow] : inWindow;
+}
+
+- (NSArray *)accessibilityChildren {
+    int n = snap_a11y_count();
+    NSMutableArray *kids = [NSMutableArray arrayWithCapacity:(NSUInteger)n];
+    for (int i = 0; i < n; i++) {
+        const snap_a11y_item *it = snap_a11y_at(i);
+        if (!it) continue;
+        SnapA11yElement *e = [[SnapA11yElement alloc] init];
+        e.owner = self;
+        e.itemIndex = i;
+        e.accessibilityParent = self;
+        e.accessibilityRole = snap_a11y_role_name(it->role);
+        e.accessibilityLabel = [NSString stringWithUTF8String:it->label];
+        e.accessibilityEnabled = it->enabled;
+        e.accessibilityFrame = [self screenRectForCuiRect:it->frame];
+        if (it->role == SNAP_A11Y_CHECKBOX || it->role == SNAP_A11Y_RADIO) {
+            e.accessibilityValue = @(it->selected ? 1 : 0);
+        } else if (it->value[0]) {
+            e.accessibilityValue = [NSString stringWithUTF8String:it->value];
+        }
+        [kids addObject:e];
+    }
+    return kids;
+}
+
+- (NSArray<NSDictionary *> *)accessibilityTreeSnapshot {
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSDictionary *unused in [self accessibilityChildren]) {
+        (void)unused;
+    }
+    int n = snap_a11y_count();
+    for (int i = 0; i < n; i++) {
+        const snap_a11y_item *it = snap_a11y_at(i);
+        if (!it) continue;
+        [out addObject:@{
+            @"role": snap_a11y_role_name(it->role),
+            @"label": [NSString stringWithUTF8String:it->label],
+            @"value": [NSString stringWithUTF8String:it->value],
+            @"selected": @(it->selected),
+            @"enabled": @(it->enabled),
+            @"frame": NSStringFromRect(NSMakeRect(it->frame.x, it->frame.y, it->frame.w, it->frame.h))
+        }];
+    }
+    return out;
+}
+
+- (void)a11yPressItemAtIndex:(NSInteger)index {
+    if (_a11yPressPhase != 0) return;
+    const snap_a11y_item *it = snap_a11y_at((int)index);
+    if (!it) return;
+    /* Pin the point now. The tree is rebuilt every frame and elements move,
+     * so an index would drift off the control between press and release. */
+    _a11yPressX = it->frame.x + it->frame.w * 0.5f;
+    _a11yPressY = it->frame.y + it->frame.h * 0.5f;
+    _a11yPressPhase = 1;
+    [self requestRedraw];
+}
+
+/* Replays a real click over three frames: move, press, release. The same
+ * input path the mouse uses, so a VoiceOver press behaves like a click. */
+- (void)pumpAccessibilityPress {
+    if (_a11yPressPhase == 0 || !_ui) return;
+    cui_input_mouse_move(_ui, _a11yPressX, _a11yPressY);
+
+    if (_a11yPressPhase == 1) {
+        _a11yPressPhase = 2;
+        [self requestRedraw];
+    } else if (_a11yPressPhase == 2) {
+        cui_input_mouse_button(_ui, CUI_MOUSE_LEFT, true);
+        _a11yPressPhase = 3;
+        [self requestRedraw];
+    } else {
+        cui_input_mouse_button(_ui, CUI_MOUSE_LEFT, false);
+        _a11yPressPhase = 0;
+    }
+}
+
 
 static void cui_plat_set_clipboard(void *user, const char *utf8) {
     (void)user;
@@ -322,7 +491,9 @@ static void cui_plat_set_text_input_rect(void *user, cui_rect caret) {
     _lastFrameTime = now;
 
     cui_set_viewport(_ui, (float)bounds.size.width, (float)bounds.size.height, (float)scale);
+    [self pumpAccessibilityPress];
     cui_begin_frame(_ui, dt);
+    snap_a11y_begin();
     if (_composeFn) {
         _composeFn(_ui, _userData);
     }
