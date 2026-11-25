@@ -5,7 +5,6 @@
 #include "snap_storage.h"
 #include "wada_iface.h"
 #include "wada_instance.h"
-#include "wada_settings.h"
 #include "wada_store_sqlite.h"
 
 #include <stdio.h>
@@ -19,7 +18,6 @@ struct snap_storage {
     wada_instance *lock;
     const wada_store_ops *ops;
     wada_store *store;
-    wada_settings *settings;
 };
 
 static void copy_cstr(char *dst, size_t cap, NSString *src) {
@@ -391,16 +389,8 @@ snap_storage *snap_storage_open(const char *data_dir_override, wada_err *err) {
         return NULL;
     }
 
-    wada_settings *settings = wada_settings_open(ops, db_path, err);
-    if (!settings) {
-        ops->close(store);
-        wada_instance_release(lock);
-        return NULL;
-    }
-
     snap_storage *st = (snap_storage *)calloc(1, sizeof *st);
     if (!st) {
-        wada_settings_close(settings);
         ops->close(store);
         wada_instance_release(lock);
         wada_err_set(err, WADA_ERR_NOMEM, "snap_storage_open");
@@ -412,17 +402,12 @@ snap_storage *snap_storage_open(const char *data_dir_override, wada_err *err) {
     st->lock = lock;
     st->ops = ops;
     st->store = store;
-    st->settings = settings;
     return st;
 }
 
 void snap_storage_close(snap_storage *st) {
     if (!st) return;
     dispatch_sync(st->queue, ^{
-        if (st->settings) {
-            wada_settings_close(st->settings);
-            st->settings = NULL;
-        }
         if (st->store) {
             st->ops->close(st->store);
             st->store = NULL;
@@ -438,29 +423,24 @@ void snap_storage_close(snap_storage *st) {
 
 /* ---- Load Snapshot ---- */
 
-static wada_status ensure_salt_locked(snap_storage *st, char out_salt[65], wada_err *err) {
-    wada_txn *txn = NULL;
-    wada_status rc = st->ops->begin(st->store, WADA_STORE_READ, &txn, err);
-    if (rc != WADA_OK) return rc;
+static bool read_setting_str_in_txn(const wada_store_ops *ops, wada_txn *txn,
+                                    const char *key, char *out, size_t cap) {
+    if (out && cap) out[0] = '\0';
     wada_slice val = {0};
-    rc = st->ops->get(txn, slice_from_str("snap/local/group-salt"), &val, NULL);
-    if (rc == WADA_OK && val.n == 64) {
-        memcpy(out_salt, val.p, 64);
-        out_salt[64] = '\0';
-        st->ops->rollback(txn);
-        return WADA_OK;
-    }
-    st->ops->rollback(txn);
+    if (ops->get(txn, slice_from_str(key), &val, NULL) != WADA_OK) return false;
+    size_t n = val.n < cap - 1 ? val.n : cap - 1;
+    memcpy(out, val.p, n);
+    out[n] = '\0';
+    return true;
+}
 
-    generate_salt_hex(out_salt);
-    rc = st->ops->begin(st->store, WADA_STORE_WRITE, &txn, err);
-    if (rc != WADA_OK) return rc;
-    rc = st->ops->put(txn, slice_from_str("snap/local/group-salt"), slice_from_str(out_salt), err);
-    if (rc != WADA_OK) {
-        st->ops->rollback(txn);
-        return rc;
+static int read_setting_int_in_txn(const wada_store_ops *ops, wada_txn *txn,
+                                   const char *key, int fallback) {
+    char buf[32];
+    if (!read_setting_str_in_txn(ops, txn, key, buf, sizeof buf) || !buf[0]) {
+        return fallback;
     }
-    return st->ops->commit(txn, err);
+    return atoi(buf);
 }
 
 wada_status snap_storage_load_snapshot(snap_storage *st, snap_storage_snapshot *out, wada_err *err) {
@@ -475,30 +455,36 @@ wada_status snap_storage_load_snapshot(snap_storage *st, snap_storage_snapshot *
             memset(out, 0, sizeof *out);
             snap_layout_set_init_defaults(&out->layouts);
             snap_tray_config_init_defaults(&out->tray);
-            out->prefs.paused = wada_settings_int(st->settings, "snap/paused", 0) != 0;
-            out->prefs.hotkeys_enabled = wada_settings_int(st->settings, "snap/hotkeys", 1) != 0;
-            out->prefs.onboarded = wada_settings_int(st->settings, "snap/onboarded", 0) != 0;
-            char theme_buf[32] = {0};
-            if (wada_settings_get(st->settings, "snap/theme", theme_buf, sizeof theme_buf, NULL) == WADA_OK) {
-                out->prefs.light_theme = (strcmp(theme_buf, "light") == 0);
-            }
-            if (wada_settings_get(st->settings, "snap/lang", out->prefs.lang, sizeof out->prefs.lang, NULL) != WADA_OK ||
-                !out->prefs.lang[0]) {
-                snprintf(out->prefs.lang, sizeof out->prefs.lang, "en");
-            }
 
             out->schema_version = st->ops->schema_version(st->store);
             const char *bk = st->ops->last_backup(st->store);
             if (bk) snprintf(out->last_backup, sizeof out->last_backup, "%s", bk);
 
-            if (ensure_salt_locked(st, out->group_salt, &local_err) != WADA_OK) {
-                result = WADA_ERR_IO;
-                return;
-            }
-
             wada_txn *txn = NULL;
             result = st->ops->begin(st->store, WADA_STORE_READ, &txn, &local_err);
             if (result != WADA_OK) return;
+
+            /* 0. Prefs & group salt in the same read transaction */
+            out->prefs.paused = read_setting_int_in_txn(st->ops, txn, "settings/snap/paused", 0) != 0;
+            out->prefs.hotkeys_enabled = read_setting_int_in_txn(st->ops, txn, "settings/snap/hotkeys", 1) != 0;
+            out->prefs.onboarded = read_setting_int_in_txn(st->ops, txn, "settings/snap/onboarded", 0) != 0;
+            char theme_buf[32] = {0};
+            if (read_setting_str_in_txn(st->ops, txn, "settings/snap/theme", theme_buf, sizeof theme_buf)) {
+                out->prefs.light_theme = (strcmp(theme_buf, "light") == 0);
+            }
+            if (!read_setting_str_in_txn(st->ops, txn, "settings/snap/lang", out->prefs.lang, sizeof out->prefs.lang) ||
+                !out->prefs.lang[0]) {
+                snprintf(out->prefs.lang, sizeof out->prefs.lang, "en");
+            }
+
+            bool has_salt = false;
+            wada_slice salt_val = {0};
+            if (st->ops->get(txn, slice_from_str("snap/local/group-salt"), &salt_val, NULL) == WADA_OK &&
+                salt_val.n == 64) {
+                memcpy(out->group_salt, salt_val.p, 64);
+                out->group_salt[64] = '\0';
+                has_salt = true;
+            }
 
             /* 1. Custom layouts under snap/layout/ */
             wada_iter *it = NULL;
@@ -589,6 +575,28 @@ wada_status snap_storage_load_snapshot(snap_storage *st, snap_storage_snapshot *
             }
 
             st->ops->rollback(txn);
+
+            if (!has_salt) {
+                generate_salt_hex(out->group_salt);
+                wada_txn *wtxn = NULL;
+                wada_status wrc = st->ops->begin(st->store, WADA_STORE_WRITE, &wtxn, &local_err);
+                if (wrc != WADA_OK) {
+                    result = WADA_ERR_IO;
+                    return;
+                }
+                wrc = st->ops->put(wtxn, slice_from_str("snap/local/group-salt"),
+                                   slice_from_str(out->group_salt), &local_err);
+                if (wrc != WADA_OK) {
+                    st->ops->rollback(wtxn);
+                    result = WADA_ERR_IO;
+                    return;
+                }
+                if (st->ops->commit(wtxn, &local_err) != WADA_OK) {
+                    result = WADA_ERR_IO;
+                    return;
+                }
+            }
+
             if (out->incompatible_version) {
                 out->prefs.paused = true;
             }
@@ -608,15 +616,35 @@ wada_status snap_storage_save_prefs(snap_storage *st, const snap_prefs *prefs, w
     wada_err_clear(&local_err);
 
     dispatch_sync(st->queue, ^{
-        rc = wada_settings_set_int(st->settings, "snap/paused", prefs->paused ? 1 : 0, &local_err);
+        wada_txn *txn = NULL;
+        rc = st->ops->begin(st->store, WADA_STORE_WRITE, &txn, &local_err);
         if (rc != WADA_OK) return;
-        rc = wada_settings_set_int(st->settings, "snap/hotkeys", prefs->hotkeys_enabled ? 1 : 0, &local_err);
-        if (rc != WADA_OK) return;
-        rc = wada_settings_set_int(st->settings, "snap/onboarded", prefs->onboarded ? 1 : 0, &local_err);
-        if (rc != WADA_OK) return;
-        rc = wada_settings_set(st->settings, "snap/theme", prefs->light_theme ? "light" : "dark", &local_err);
-        if (rc != WADA_OK) return;
-        rc = wada_settings_set(st->settings, "snap/lang", prefs->lang[0] ? prefs->lang : "en", &local_err);
+
+        const char *paused_s = prefs->paused ? "1" : "0";
+        const char *hotkeys_s = prefs->hotkeys_enabled ? "1" : "0";
+        const char *onboarded_s = prefs->onboarded ? "1" : "0";
+        const char *theme_s = prefs->light_theme ? "light" : "dark";
+        const char *lang_s = prefs->lang[0] ? prefs->lang : "en";
+
+        rc = st->ops->put(txn, slice_from_str("settings/snap/paused"), slice_from_str(paused_s), &local_err);
+        if (rc == WADA_OK) {
+            rc = st->ops->put(txn, slice_from_str("settings/snap/hotkeys"), slice_from_str(hotkeys_s), &local_err);
+        }
+        if (rc == WADA_OK) {
+            rc = st->ops->put(txn, slice_from_str("settings/snap/onboarded"), slice_from_str(onboarded_s), &local_err);
+        }
+        if (rc == WADA_OK) {
+            rc = st->ops->put(txn, slice_from_str("settings/snap/theme"), slice_from_str(theme_s), &local_err);
+        }
+        if (rc == WADA_OK) {
+            rc = st->ops->put(txn, slice_from_str("settings/snap/lang"), slice_from_str(lang_s), &local_err);
+        }
+
+        if (rc == WADA_OK) {
+            rc = st->ops->commit(txn, &local_err);
+        } else {
+            st->ops->rollback(txn);
+        }
     });
     if (rc != WADA_OK && err) *err = local_err;
     return rc;

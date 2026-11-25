@@ -71,8 +71,14 @@
 /* ---- Frosted Tray Content View ---- */
 
 @interface SnapTrayContentView : NSView {
-    snap_tray_geometry _geom;
-    snap_layout_set _layouts;
+    snap_rect _panelRect;
+    int _cardCount;
+    snap_tray_card _cards[SNAP_MAX_STACKS];
+    int _tileCount;
+    snap_tray_zone_tile _tiles[SNAP_MAX_STACKS * 24];
+    int _rearCount;
+    snap_tray_rear_tab _rears[SNAP_MAX_STACKS * SNAP_MAX_STACK_ITEMS];
+    NSMutableArray<NSString *> *_rearTitles;
     snap_tray_hit _hit;
     double _dwellProgress;
     BOOL _hasData;
@@ -93,14 +99,41 @@
              activeHit:(const snap_tray_hit *)hit
          dwellProgress:(double)dwellProgress {
     if (geom && layouts) {
-        _geom = *geom;
-        _layouts = *layouts;
+        _panelRect = geom->panel_rect;
+        _cardCount = geom->card_count;
+        if (_cardCount > 0) {
+            memcpy(_cards, geom->cards, (size_t)_cardCount * sizeof(_cards[0]));
+        }
+        _tileCount = geom->tile_count;
+        if (_tileCount > 0) {
+            memcpy(_tiles, geom->tiles, (size_t)_tileCount * sizeof(_tiles[0]));
+        }
+        _rearCount = geom->rear_count;
+        if (_rearCount > 0) {
+            memcpy(_rears, geom->rears, (size_t)_rearCount * sizeof(_rears[0]));
+            if (!_rearTitles) {
+                _rearTitles = [NSMutableArray arrayWithCapacity:(NSUInteger)_rearCount];
+            } else {
+                [_rearTitles removeAllObjects];
+            }
+            for (int r = 0; r < _rearCount; r++) {
+                int li = snap_layout_find(layouts, _rears[r].layout_id);
+                NSString *t = (li >= 0) ? [NSString stringWithUTF8String:layouts->items[li].name] : @"";
+                [_rearTitles addObject:(t ?: @"")];
+            }
+        } else {
+            [_rearTitles removeAllObjects];
+        }
         if (hit) _hit = *hit;
         else memset(&_hit, 0, sizeof _hit);
         _dwellProgress = dwellProgress;
         _hasData = YES;
     } else {
         _hasData = NO;
+        _cardCount = 0;
+        _tileCount = 0;
+        _rearCount = 0;
+        [_rearTitles removeAllObjects];
     }
     [self setNeedsDisplay:YES];
 }
@@ -122,8 +155,8 @@
     rim.lineWidth = 1.0;
     [rim stroke];
 
-    double ox = _geom.panel_rect.x;
-    double oy = _geom.panel_rect.y;
+    double ox = _panelRect.x;
+    double oy = _panelRect.y;
 
     NSColor *cardBg = self.lightTheme
         ? [NSColor colorWithWhite:0.0 alpha:0.05]
@@ -154,9 +187,21 @@
     NSMutableParagraphStyle *centerPara = [[NSMutableParagraphStyle alloc] init];
     centerPara.alignment = NSTextAlignmentCenter;
     centerPara.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSFont *rearFont = [NSFont systemFontOfSize:9.5 weight:NSFontWeightMedium];
+    NSDictionary *rearAttrsNormal = @{
+        NSFontAttributeName: rearFont,
+        NSForegroundColorAttributeName: self.lightTheme ? [NSColor colorWithWhite:0.20 alpha:0.9]
+                                                        : [NSColor colorWithWhite:0.86 alpha:0.9],
+        NSParagraphStyleAttributeName: centerPara
+    };
+    NSDictionary *rearAttrsHover = @{
+        NSFontAttributeName: rearFont,
+        NSForegroundColorAttributeName: [NSColor whiteColor],
+        NSParagraphStyleAttributeName: centerPara
+    };
 
-    for (int c = 0; c < _geom.card_count; c++) {
-        const snap_tray_card *card = &_geom.cards[c];
+    for (int c = 0; c < _cardCount; c++) {
+        const snap_tray_card *card = &_cards[c];
         NSRect cr = NSMakeRect(card->card_rect.x - ox, card->card_rect.y - oy,
                                card->card_rect.w, card->card_rect.h);
         BOOL cardHasHover = (_hit.kind == SNAP_HIT_ZONE && _hit.stack_index == card->stack_index);
@@ -169,7 +214,7 @@
         [cp stroke];
 
         for (int i = 0; i < card->zone_count; i++) {
-            const snap_tray_zone_tile *t = &_geom.tiles[card->zone_start + i];
+            const snap_tray_zone_tile *t = &_tiles[card->zone_start + i];
             NSRect tr = NSInsetRect(NSMakeRect(t->tile_rect.x - ox, t->tile_rect.y - oy,
                                                t->tile_rect.w, t->tile_rect.h), 0.75, 0.75);
             BOOL hovered = (_hit.kind == SNAP_HIT_ZONE &&
@@ -186,7 +231,8 @@
 
         /* Stacked rear layout pills below the card */
         for (int r = 0; r < card->rear_count; r++) {
-            const snap_tray_rear_tab *tab = &_geom.rears[card->rear_start + r];
+            int rearIdx = card->rear_start + r;
+            const snap_tray_rear_tab *tab = &_rears[rearIdx];
             NSRect rr = NSMakeRect(tab->rect.x - ox, tab->rect.y - oy,
                                    tab->rect.w, tab->rect.h);
             BOOL hovered = (_hit.kind == SNAP_HIT_REAR_LAYOUT &&
@@ -204,19 +250,13 @@
                 [pp fill];
             }
 
-            int li = snap_layout_find(&_layouts, tab->layout_id);
-            if (li >= 0) {
-                NSString *title = [NSString stringWithUTF8String:_layouts.items[li].name];
-                NSDictionary *attrs = @{
-                    NSFontAttributeName: [NSFont systemFontOfSize:9.5 weight:NSFontWeightMedium],
-                    NSForegroundColorAttributeName: hovered
-                        ? [NSColor whiteColor]
-                        : (self.lightTheme ? [NSColor colorWithWhite:0.20 alpha:0.9]
-                                           : [NSColor colorWithWhite:0.86 alpha:0.9]),
-                    NSParagraphStyleAttributeName: centerPara
-                };
-                NSRect textRect = NSMakeRect(rr.origin.x + 3.0, rr.origin.y + 2.5, rr.size.width - 6.0, rr.size.height - 4.0);
-                [title drawInRect:textRect withAttributes:attrs];
+            if ((NSUInteger)rearIdx < _rearTitles.count) {
+                NSString *title = _rearTitles[(NSUInteger)rearIdx];
+                if (title.length > 0) {
+                    NSRect textRect = NSMakeRect(rr.origin.x + 3.0, rr.origin.y + 2.5,
+                                                 rr.size.width - 6.0, rr.size.height - 4.0);
+                    [title drawInRect:textRect withAttributes:(hovered ? rearAttrsHover : rearAttrsNormal)];
+                }
             }
         }
     }
@@ -282,6 +322,8 @@
     BOOL _lightTheme;
     BOOL _destVisible;
     BOOL _trayVisible;
+    NSRect _lastTrayFrame;
+    NSRect _lastDestFrame;
 }
 
 - (SnapClickThroughPanel *)makePanelWithLevel:(NSWindowLevel)level {
@@ -380,13 +422,17 @@
     if (!geom || geom->panel_rect.w <= 0 || geom->panel_rect.h <= 0) {
         [_trayPanel orderOut:nil];
         _trayVisible = NO;
+        _lastTrayFrame = NSZeroRect;
         return;
     }
     NSRect frame = snap_rect_to_appkit(geom->panel_rect);
     BOOL firstShow = !_trayVisible;
-    [_trayPanel setFrame:frame display:NO];
-    _trayBlur.frame = NSMakeRect(0, 0, frame.size.width, frame.size.height);
-    _trayView.frame = _trayBlur.bounds;
+    if (firstShow || !NSEqualRects(_lastTrayFrame, frame)) {
+        _lastTrayFrame = frame;
+        [_trayPanel setFrame:frame display:NO];
+        _trayBlur.frame = NSMakeRect(0, 0, frame.size.width, frame.size.height);
+        _trayView.frame = _trayBlur.bounds;
+    }
     [_trayView updateGeometry:geom layouts:layouts activeHit:hit dwellProgress:dwellProgress];
 
     if (firstShow) {
@@ -398,8 +444,6 @@
             ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
             _trayPanel.animator.alphaValue = 1.0;
         } completionHandler:nil];
-    } else {
-        [_trayPanel orderFrontRegardless];
     }
 }
 
@@ -409,6 +453,10 @@
         return;
     }
     NSRect frame = snap_rect_to_appkit(destRect);
+    if (_destVisible && NSEqualRects(_lastDestFrame, frame)) {
+        return;
+    }
+    _lastDestFrame = frame;
     if (!_destVisible) {
         _destVisible = YES;
         [_destPanel setFrame:frame display:YES];
@@ -432,12 +480,15 @@
 
 - (void)hideDestination {
     _destVisible = NO;
+    _lastDestFrame = NSZeroRect;
     [_destPanel orderOut:nil];
 }
 
 - (void)hideAll {
     _destVisible = NO;
     _trayVisible = NO;
+    _lastDestFrame = NSZeroRect;
+    _lastTrayFrame = NSZeroRect;
     [_destPanel orderOut:nil];
     [_trayPanel orderOut:nil];
 }

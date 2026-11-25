@@ -100,41 +100,43 @@ static bool ax_copy_string(AXUIElementRef el, CFStringRef attr, char *out, size_
     return ok;
 }
 
-static bool ax_copy_bool(AXUIElementRef el, CFStringRef attr, bool *out) {
-    if (!el || !out) return false;
-    CFTypeRef val = NULL;
-    if (AXUIElementCopyAttributeValue(el, attr, &val) != kAXErrorSuccess || !val) return false;
-    bool ok = false;
-    if (CFGetTypeID(val) == CFBooleanGetTypeID()) {
-        *out = CFBooleanGetValue((CFBooleanRef)val);
-        ok = true;
-    }
-    CFRelease(val);
-    return ok;
-}
-
-static bool ax_read_frame(AXUIElementRef win, snap_rect *out) {
-    if (!win || !out) return false;
-    CFTypeRef posRef = NULL, sizeRef = NULL;
-    if (AXUIElementCopyAttributeValue(win, kAXPositionAttribute, &posRef) != kAXErrorSuccess || !posRef) {
-        return false;
-    }
-    if (AXUIElementCopyAttributeValue(win, kAXSizeAttribute, &sizeRef) != kAXErrorSuccess || !sizeRef) {
-        CFRelease(posRef);
+static bool ax_extract_frame(CFTypeRef posRef, CFTypeRef sizeRef, snap_rect *out) {
+    if (!posRef || !sizeRef || !out) return false;
+    if (CFGetTypeID(posRef) != AXValueGetTypeID() || CFGetTypeID(sizeRef) != AXValueGetTypeID()) {
         return false;
     }
     CGPoint pt = CGPointZero;
     CGSize sz = CGSizeZero;
     bool ok = AXValueGetValue((AXValueRef)posRef, kAXValueCGPointType, &pt) &&
               AXValueGetValue((AXValueRef)sizeRef, kAXValueCGSizeType, &sz);
-    CFRelease(posRef);
-    CFRelease(sizeRef);
     if (!ok || sz.width <= 0.0 || sz.height <= 0.0) return false;
     out->x = pt.x;
     out->y = pt.y;
     out->w = sz.width;
     out->h = sz.height;
     return true;
+}
+
+static bool ax_read_frame(AXUIElementRef win, snap_rect *out) {
+    if (!win || !out) return false;
+    static CFArrayRef frameAttrs = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const void *keys[2] = {kAXPositionAttribute, kAXSizeAttribute};
+        frameAttrs = CFArrayCreate(kCFAllocatorDefault, keys, 2, &kCFTypeArrayCallBacks);
+    });
+
+    CFArrayRef vals = NULL;
+    if (AXUIElementCopyMultipleAttributeValues(win, frameAttrs, 0, &vals) != kAXErrorSuccess || !vals) {
+        return false;
+    }
+    bool ok = false;
+    if (CFArrayGetCount(vals) == 2) {
+        ok = ax_extract_frame(CFArrayGetValueAtIndex(vals, 0),
+                              CFArrayGetValueAtIndex(vals, 1), out);
+    }
+    CFRelease(vals);
+    return ok;
 }
 
 static bool ax_is_settable(AXUIElementRef win, CFStringRef attr) {
@@ -160,29 +162,73 @@ static bool ax_write_size(AXUIElementRef win, double w, double h) {
     return err == kAXErrorSuccess;
 }
 
-static bool ax_window_is_eligible(AXUIElementRef win, pid_t pid) {
+static bool ax_window_check_eligible(AXUIElementRef win, pid_t pid,
+                                     snap_rect *out_frame,
+                                     char *out_title, size_t title_cap) {
     if (!win || pid == getpid()) return false;
+    if (out_title && title_cap > 0) out_title[0] = '\0';
 
-    char role[64] = {0};
-    if (!ax_copy_string(win, kAXRoleAttribute, role, sizeof role) || strcmp(role, "AXWindow") != 0) {
+    static CFArrayRef attrs6 = NULL;
+    static CFArrayRef attrs7 = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const void *k6[6] = {
+            kAXRoleAttribute, kAXSubroleAttribute, kAXMinimizedAttribute,
+            CFSTR("AXFullScreen"), kAXPositionAttribute, kAXSizeAttribute
+        };
+        const void *k7[7] = {
+            kAXRoleAttribute, kAXSubroleAttribute, kAXMinimizedAttribute,
+            CFSTR("AXFullScreen"), kAXPositionAttribute, kAXSizeAttribute,
+            kAXTitleAttribute
+        };
+        attrs6 = CFArrayCreate(kCFAllocatorDefault, k6, 6, &kCFTypeArrayCallBacks);
+        attrs7 = CFArrayCreate(kCFAllocatorDefault, k7, 7, &kCFTypeArrayCallBacks);
+    });
+
+    bool wantTitle = (out_title != NULL && title_cap > 0);
+    CFArrayRef vals = NULL;
+    if (AXUIElementCopyMultipleAttributeValues(win, wantTitle ? attrs7 : attrs6, 0, &vals) != kAXErrorSuccess || !vals) {
         return false;
     }
 
-    char subrole[64] = {0};
-    if (ax_copy_string(win, kAXSubroleAttribute, subrole, sizeof subrole)) {
-        if (strcmp(subrole, "AXStandardWindow") != 0) return false;
+    CFIndex cnt = CFArrayGetCount(vals);
+    bool ok = false;
+    if (cnt >= 6) {
+        CFTypeRef roleRef = CFArrayGetValueAtIndex(vals, 0);
+        CFTypeRef subroleRef = CFArrayGetValueAtIndex(vals, 1);
+        CFTypeRef minRef = CFArrayGetValueAtIndex(vals, 2);
+        CFTypeRef fsRef = CFArrayGetValueAtIndex(vals, 3);
+        CFTypeRef posRef = CFArrayGetValueAtIndex(vals, 4);
+        CFTypeRef sizeRef = CFArrayGetValueAtIndex(vals, 5);
+
+        bool roleOk = (roleRef && CFGetTypeID(roleRef) == CFStringGetTypeID() &&
+                       CFStringCompare((CFStringRef)roleRef, CFSTR("AXWindow"), 0) == kCFCompareEqualTo);
+        bool subroleOk = true;
+        if (subroleRef && CFGetTypeID(subroleRef) == CFStringGetTypeID()) {
+            subroleOk = (CFStringCompare((CFStringRef)subroleRef, CFSTR("AXStandardWindow"), 0) == kCFCompareEqualTo);
+        }
+        bool minimized = (minRef && CFGetTypeID(minRef) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)minRef));
+        bool fullscreen = (fsRef && CFGetTypeID(fsRef) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)fsRef));
+
+        if (roleOk && subroleOk && !minimized && !fullscreen) {
+            bool frameOk = true;
+            if (out_frame) {
+                frameOk = ax_extract_frame(posRef, sizeRef, out_frame);
+            }
+            if (frameOk && ax_is_settable(win, kAXPositionAttribute) && ax_is_settable(win, kAXSizeAttribute)) {
+                if (wantTitle && cnt >= 7) {
+                    CFTypeRef titleRef = CFArrayGetValueAtIndex(vals, 6);
+                    if (titleRef && CFGetTypeID(titleRef) == CFStringGetTypeID()) {
+                        NSString *s = (__bridge NSString *)titleRef;
+                        snprintf(out_title, title_cap, "%s", s.UTF8String ? s.UTF8String : "");
+                    }
+                }
+                ok = true;
+            }
+        }
     }
-
-    bool minimized = false;
-    if (ax_copy_bool(win, kAXMinimizedAttribute, &minimized) && minimized) return false;
-
-    bool fullscreen = false;
-    if (ax_copy_bool(win, CFSTR("AXFullScreen"), &fullscreen) && fullscreen) return false;
-
-    if (!ax_is_settable(win, kAXPositionAttribute) || !ax_is_settable(win, kAXSizeAttribute)) {
-        return false;
-    }
-    return true;
+    CFRelease(vals);
+    return ok;
 }
 
 static AXUIElementRef ascend_to_window(AXUIElementRef el) {
@@ -261,13 +307,8 @@ snap_window_ref *snap_window_resolve_at_point(snap_point pt, snap_rect *out_fram
 
     pid_t pid = 0;
     AXUIElementGetPid(win, &pid);
-    if (!ax_window_is_eligible(win, pid)) {
-        CFRelease(win);
-        return NULL;
-    }
-
     snap_rect frame;
-    if (!ax_read_frame(win, &frame)) {
+    if (!ax_window_check_eligible(win, pid, &frame, NULL, 0)) {
         CFRelease(win);
         return NULL;
     }
@@ -292,12 +333,8 @@ snap_window_ref *snap_window_resolve_focused(snap_rect *out_frame, uint32_t *out
 
     AXUIElementRef win = (AXUIElementRef)winRef;
     set_ax_timeout(win);
-    if (!ax_window_is_eligible(win, front.processIdentifier)) {
-        CFRelease(win);
-        return NULL;
-    }
     snap_rect frame;
-    if (!ax_read_frame(win, &frame)) {
+    if (!ax_window_check_eligible(win, front.processIdentifier, &frame, NULL, 0)) {
         CFRelease(win);
         return NULL;
     }
@@ -321,10 +358,8 @@ snap_apply_result snap_window_apply_frame(const snap_window_ref *ref, snap_rect 
     AXUIElementRef win = ref->element;
     set_ax_timeout(win);
 
-    if (!ax_window_is_eligible(win, ref->pid)) return SNAP_APPLY_FAILED;
-
     snap_rect original;
-    if (!ax_read_frame(win, &original)) return SNAP_APPLY_FAILED;
+    if (!ax_window_check_eligible(win, ref->pid, &original, NULL, 0)) return SNAP_APPLY_FAILED;
 
     /* Position -> Size -> Position handles cross-display moves and constrained windows. */
     bool p1 = ax_write_position(win, target.x, target.y);
@@ -441,18 +476,19 @@ void snap_inventory_capture(const char *salt_hex,
                     for (CFIndex i = 0; i < n && cand_count < MAX_APP_WINS; i++) {
                         AXUIElementRef win = (AXUIElementRef)CFArrayGetValueAtIndex(arr, i);
                         set_ax_timeout(win);
-                        if (!ax_window_is_eligible(win, pid)) continue;
-
                         snap_rect frame;
-                        if (!ax_read_frame(win, &frame)) continue;
+                        char raw_title[512] = {0};
+                        if (!ax_window_check_eligible(win, pid, &frame, raw_title, sizeof raw_title)) {
+                            memset(raw_title, 0, sizeof raw_title);
+                            continue;
+                        }
 
                         axEls[cand_count] = win;
                         memset(&cands[cand_count], 0, sizeof cands[cand_count]);
                         cands[cand_count].owner_pid = (int32_t)pid;
                         cands[cand_count].frame = frame;
 
-                        char raw_title[512] = {0};
-                        if (ax_copy_string(win, kAXTitleAttribute, raw_title, sizeof raw_title) && raw_title[0]) {
+                        if (raw_title[0]) {
                             snap_title_digest(salt_hex, raw_title, cands[cand_count].title_hash);
                         }
                         memset(raw_title, 0, sizeof raw_title);
@@ -478,7 +514,7 @@ void snap_inventory_capture(const char *salt_hex,
 
                         lw->live_id = ref->stable_id;
                         snprintf(lw->bundle_id, sizeof lw->bundle_id, "%s", app.bundleIdentifier.UTF8String);
-                        ax_copy_string(win, kAXRoleAttribute, lw->role, sizeof lw->role);
+                        snprintf(lw->role, sizeof lw->role, "AXWindow");
                         ax_copy_string(win, kAXIdentifierAttribute, lw->ax_identifier, sizeof lw->ax_identifier);
                         snprintf(lw->title_hash, sizeof lw->title_hash, "%s", cands[i].title_hash);
 

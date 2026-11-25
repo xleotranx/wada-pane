@@ -751,7 +751,9 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
             [_overlay hideAll];
             [_settings reloadFromAgent];
         }
-        _displayCount = snap_displays_query(_displays);
+        if (_displayCount <= 0) {
+            _displayCount = snap_displays_query(_displays);
+        }
         uint64_t token = ++_dragToken;
         _pendingArm = YES;
         _pendingDragValid = NO;
