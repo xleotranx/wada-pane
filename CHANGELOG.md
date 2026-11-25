@@ -1,0 +1,54 @@
+# Changelog
+
+Notable changes, newest first. Wada Snap is pre-1.0: a minor bump may remove
+behaviour, and this one does.
+
+## [0.2.0] - 2025-11-26
+
+Settings is rebuilt around what happens when you drag a window: two panes
+(Snapping and General) instead of four, sized so every control fits at the
+minimum window size in both languages.
+
+### Added
+- **Snapping pane** with a live preview of the tray — the layouts, their order,
+  the gap and the vertical position — and one sentence that explains the drag
+  gesture.
+- **Ordered layout list**: drag rows to reorder the tray.
+- **Add layout…** menu, which lists every layout that is not in the tray. This
+  is also how a built-in layout comes back after being removed.
+- **Accessibility**: the settings window publishes its controls (role, label,
+  value, state) to the accessibility system, and pressing one replays a real
+  click. VoiceOver can operate the window, not just read it.
+- **Keyboard editing** in the layout editor: `Tab` cycles zones, arrows move the
+  selected zone, `Shift`+arrows resize it, `Delete` removes it.
+- **Add zone** button for when dragging is not an option.
+- `CHANGELOG.md` and a `v0.2.0` tag.
+
+### Changed
+- Layout editing happens on a screen-shaped canvas reached from the layout row:
+  guides at thirds and halves, zones dragged directly, no numeric inspector.
+- A new layout starts from a template (Full, Halves, Thirds, Main + Side,
+  Quarters) chosen when you create it.
+- Window Groups left Settings. The menu bar captures a group (auto-named
+  `Workspace N`) and both restores and deletes saved groups.
+- The tray is one ordered list of layouts. Grouping layouts into stacks is no
+  longer part of the settings surface; existing multi-layout stacks are shown
+  flattened, and the first edit saves them that way.
+
+### Removed
+- The tray stack manager — stacks, fronts, dwell timing, visible-stack count —
+  and the `Stack Dwell`, `Visible Stacks` and `Vertical Position` sliders.
+- The 12x12 numeric inspector (`X / Y / W / H` steppers, `z1` badges).
+- The Quick Templates row, the `In Tray` toggle on the layout, the duplicate
+  permission card, the `Launch at Login` status badge and the Backup & Transfer
+  card (import/export moved under Advanced).
+- The Window Groups pane.
+
+### Fixed
+- The default window no longer cuts a control in half, and the 720x600 minimum
+  shows every label in English and Vietnamese.
+- Built-in layouts are read-only and say so, with **Duplicate** as the primary
+  action. Editing one no longer forks a copy behind your back.
+- The tray preview draws a window on a grey desktop in light mode instead of
+  white on white.
+- Removing a layout from the tray no longer makes it unreachable.

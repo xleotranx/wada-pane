@@ -98,7 +98,7 @@ endif()
 # ---------------------------------------------------------------------------
 if(APPLE AND WADA_BUILD_SNAP)
     set(WADA_SNAP_BUNDLE_ID "dev.wadalabs.wada-snap" CACHE STRING "Bundle identifier for Wada Snap")
-    set(WADA_SNAP_VERSION "0.1.0")
+    set(WADA_SNAP_VERSION "0.2.0")
     set(WADA_SNAP_PLIST "${CMAKE_CURRENT_BINARY_DIR}/WadaSnap-Info.plist")
     configure_file(src/snap/macos/Info.plist.in "${WADA_SNAP_PLIST}" @ONLY)
 
