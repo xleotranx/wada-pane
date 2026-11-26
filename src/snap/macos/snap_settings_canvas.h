@@ -57,5 +57,7 @@ int snap_detect_zone_edges(float mx, float my, float cw, float ch, const snap_zo
 /* The × that deletes a zone, top-right inside it, in the same screen-local
  * coordinates as snap_detect_zone_edges. */
 cui_rect snap_zone_delete_rect(float cw, float ch, const snap_zone *z);
+/* The lower-right handle that resizes a zone, in the same coordinates. */
+cui_rect snap_zone_resize_rect(float cw, float ch, const snap_zone *z);
 
 #endif /* SNAP_SETTINGS_CANVAS_H */

@@ -11,6 +11,9 @@ behaviour, and this one does.
   build can be checked straight away.
 
 ### Changed
+- Zones resize from one handle in the lower-right corner, keeping their
+  top-left corner fixed; the rest of the zone moves it. Each zone shows its
+  number. The four corner grips and orange edge highlights are gone.
 - The tray appears only when a dragged window heads for the top of the screen
   (within 64pt of the tray), and hides again if you drag well back down
   (160pt). Moving a window around the middle no longer brings it up, and a

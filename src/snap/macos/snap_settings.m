@@ -223,7 +223,15 @@ static void apply_canvas_cursor(snap_grid_drag_mode drag_mode, int hover_zone, i
     } else if (on_zone) {
         bool horiz = (edges & (SNAP_EDGE_LEFT | SNAP_EDGE_RIGHT)) != 0;
         bool vert = (edges & (SNAP_EDGE_TOP | SNAP_EDGE_BOTTOM)) != 0;
-        if (horiz && vert) c = [NSCursor crosshairCursor];
+        if (horiz && vert) {
+            /* The lower-right handle: the system's diagonal resize cursor. */
+            if (@available(macOS 15.0, *)) {
+                c = [NSCursor frameResizeCursorFromPosition:NSCursorFrameResizePositionBottomRight
+                                               inDirections:NSCursorFrameResizeDirectionsAll];
+            } else {
+                c = [NSCursor crosshairCursor];
+            }
+        }
         else if (horiz) c = [NSCursor resizeLeftRightCursor];
         else if (vert) c = [NSCursor resizeUpDownCursor];
         else c = [NSCursor openHandCursor];
@@ -517,7 +525,7 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
             /* Wraps instead of squeezing the button when the pane is narrow or
              * the language is long. Deleting a zone is its own × on the canvas. */
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8, .wrap = true) {
-                cui_text(ui, wada_tr("Drag a zone to move it, or its edge to resize it."),
+                cui_text(ui, wada_tr("Drag a zone to move it, or its corner to resize it."),
                          .size = 12, .color = CUI_COLOR_TEXT_MUTED);
                 bool add_zone_hit = cui_button(ui, wada_tr("Add zone"), .icon = CUI_ICON_PLUS,
                                                .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM);

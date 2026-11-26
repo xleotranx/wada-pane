@@ -247,13 +247,30 @@ void snap_paint_grid_canvas(cui_ctx *ui, cui_rect r, void *user) {
 
         cui_draw_rect_border(ui, zr, snap_corners(6.0f), fill, stroke, is_sel ? 2.0f : 1.0f);
 
-        if (is_sel && !d->readonly && !d->dragging) {
-            float hs = 7.0f;
-            cui_color grip = stroke;
-            cui_draw_rect_border(ui, (cui_rect){zr.x - 1, zr.y - 1, hs, hs}, snap_corners(2.5f), grip, bg, 1.0f);
-            cui_draw_rect_border(ui, (cui_rect){zr.x + zr.w - hs + 1, zr.y - 1, hs, hs}, snap_corners(2.5f), grip, bg, 1.0f);
-            cui_draw_rect_border(ui, (cui_rect){zr.x - 1, zr.y + zr.h - hs + 1, hs, hs}, snap_corners(2.5f), grip, bg, 1.0f);
-            cui_draw_rect_border(ui, (cui_rect){zr.x + zr.w - hs + 1, zr.y + zr.h - hs + 1, hs, hs}, snap_corners(2.5f), grip, bg, 1.0f);
+        /* The tile's number, so a layout can be talked about ("drop it in 2"). */
+        {
+            char num[8];
+            int len = snprintf(num, sizeof num, "%d", i + 1);
+            cui_color nc = d->readonly
+                ? (light ? snap_rgba(100, 116, 139, 255) : snap_rgba(148, 163, 184, 255))
+                : (is_sel ? stroke : (light ? snap_rgba(71, 85, 105, 255) : snap_rgba(203, 213, 225, 255)));
+            if (zr.w > 22.0f && zr.h > 22.0f) {
+                cui_draw_text(ui, CUI_FONT_MEDIUM, 12.0f, (cui_vec2){zr.x + 8.0f, zr.y + 6.0f}, nc, num, len);
+            }
+        }
+
+        /* The one resize handle: an L in the lower-right corner. */
+        if (!d->readonly) {
+            cui_rect lr = snap_zone_resize_rect(cw, ch, z);
+            float hx1 = sc.x + lr.x + lr.w - 5.0f, hy1 = sc.y + lr.y + lr.h - 5.0f;
+            float arm = fminf(10.0f, lr.w - 6.0f);
+            bool hot = is_hov && d->hover_edges != 0;
+            cui_color hc = hot ? (light ? snap_rgba(29, 104, 236, 255) : snap_rgba(96, 174, 255, 255))
+                               : (is_sel ? stroke
+                                         : (light ? snap_rgba(100, 116, 139, 220) : snap_rgba(203, 213, 225, 200)));
+            float t = hot ? 2.2f : 1.6f;
+            cui_draw_line(ui, (cui_vec2){hx1 - arm, hy1}, (cui_vec2){hx1, hy1}, t, hc);
+            cui_draw_line(ui, (cui_vec2){hx1, hy1 - arm}, (cui_vec2){hx1, hy1}, t, hc);
         }
 
         if (d->can_delete && !d->readonly && !d->dragging && (is_hov || is_sel)) {
@@ -268,21 +285,6 @@ void snap_paint_grid_canvas(cui_ctx *ui, cui_rect r, void *user) {
             cui_draw_line(ui, (cui_vec2){cx - k, cy + k}, (cui_vec2){cx + k, cy - k}, 1.6f, white);
         }
 
-        if (is_hov && !d->readonly && d->hover_edges != 0) {
-            cui_color eh = snap_rgba(245, 158, 11, 255);
-            if (d->hover_edges & SNAP_EDGE_LEFT) {
-                cui_draw_line(ui, (cui_vec2){zr.x + 1, zr.y + 6}, (cui_vec2){zr.x + 1, zr.y + zr.h - 6}, 3.0f, eh);
-            }
-            if (d->hover_edges & SNAP_EDGE_RIGHT) {
-                cui_draw_line(ui, (cui_vec2){zr.x + zr.w - 1, zr.y + 6}, (cui_vec2){zr.x + zr.w - 1, zr.y + zr.h - 6}, 3.0f, eh);
-            }
-            if (d->hover_edges & SNAP_EDGE_TOP) {
-                cui_draw_line(ui, (cui_vec2){zr.x + 6, zr.y + 1}, (cui_vec2){zr.x + zr.w - 6, zr.y + 1}, 3.0f, eh);
-            }
-            if (d->hover_edges & SNAP_EDGE_BOTTOM) {
-                cui_draw_line(ui, (cui_vec2){zr.x + 6, zr.y + zr.h - 1}, (cui_vec2){zr.x + zr.w - 6, zr.y + zr.h - 1}, 3.0f, eh);
-            }
-        }
     }
 
     if (d->has_draft) {
@@ -295,21 +297,18 @@ void snap_paint_grid_canvas(cui_ctx *ui, cui_rect r, void *user) {
     }
 }
 
+/* A zone has two parts: its body, which moves it, and one handle in the
+ * lower-right corner, which resizes it with the top-left corner fixed. Returns
+ * -1 outside, 0 on the body, SNAP_EDGE_RIGHT | SNAP_EDGE_BOTTOM on the handle. */
 int snap_detect_zone_edges(float mx, float my, float cw, float ch, const snap_zone *z) {
     float x0 = z->x * cw;
     float y0 = z->y * ch;
     float x1 = (z->x + z->w) * cw;
     float y1 = (z->y + z->h) * ch;
-    if (mx < x0 - 4.0f || mx > x1 + 4.0f || my < y0 - 4.0f || my > y1 + 4.0f) return -1;
-
-    float m_x = fminf(10.0f, (x1 - x0) * 0.3f);
-    float m_y = fminf(10.0f, (y1 - y0) * 0.3f);
-    int edges = 0;
-    if (mx - x0 <= m_x) edges |= SNAP_EDGE_LEFT;
-    else if (x1 - mx <= m_x) edges |= SNAP_EDGE_RIGHT;
-    if (my - y0 <= m_y) edges |= SNAP_EDGE_TOP;
-    else if (y1 - my <= m_y) edges |= SNAP_EDGE_BOTTOM;
-    return edges;
+    if (mx < x0 || mx > x1 + 3.0f || my < y0 || my > y1 + 3.0f) return -1;
+    cui_rect h = snap_zone_resize_rect(cw, ch, z);
+    if (mx >= h.x - 3.0f && my >= h.y - 3.0f) return SNAP_EDGE_RIGHT | SNAP_EDGE_BOTTOM;
+    return 0;
 }
 
 cui_rect snap_zone_delete_rect(float cw, float ch, const snap_zone *z) {
@@ -319,4 +318,11 @@ cui_rect snap_zone_delete_rect(float cw, float ch, const snap_zone *z) {
     if (size < 10.0f) size = 10.0f;
     float inset = 6.0f;
     return (cui_rect){zx + zw - inset - size, zy + inset, size, size};
+}
+
+cui_rect snap_zone_resize_rect(float cw, float ch, const snap_zone *z) {
+    float zx = z->x * cw + 2.0f, zy = z->y * ch + 2.0f;
+    float zw = z->w * cw - 4.0f, zh = z->h * ch - 4.0f;
+    float size = fminf(18.0f, fminf(zw, zh) * 0.45f);
+    return (cui_rect){zx + zw - size, zy + zh - size, size, size};
 }
