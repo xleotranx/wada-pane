@@ -11,6 +11,12 @@ behaviour, and this one does.
   build can be checked straight away.
 
 ### Changed
+- Settings is one window: the tray is a list on the left and the selected
+  layout is edited beside it, with no separate editor screen to go into and
+  back out of. One **+** above the list starts a layout from a template or
+  brings back one you removed (it replaces New Layout and Add layout…). The
+  tray preview picture is gone; the list shows the order and the editor shows
+  the layout. The default window is 880×640; the minimum stays 720×600.
 - Zones resize from one handle in the lower-right corner, keeping their
   top-left corner fixed; the rest of the zone moves it. Each zone shows its
   number. The four corner grips and orange edge highlights are gone.

@@ -27,14 +27,6 @@ typedef struct snap_tray_item_thumb_data {
     bool light_theme;
 } snap_tray_item_thumb_data;
 
-typedef struct snap_tray_hero_data {
-    const snap_layout_set *layouts;      /* borrowed from the snapshot */
-    const snap_tray_config *tray;        /* borrowed from the snapshot */
-    const char *const *ids;              /* ordered tray ids, borrowed */
-    int id_count;
-    bool light_theme;
-} snap_tray_hero_data;
-
 typedef struct snap_grid_canvas_data {
     snap_layout layout;
     int selected_zone;
@@ -51,7 +43,6 @@ typedef struct snap_grid_canvas_data {
 } snap_grid_canvas_data;
 
 void snap_paint_tray_item_thumb(cui_ctx *ui, cui_rect r, void *user);
-void snap_paint_tray_hero(cui_ctx *ui, cui_rect r, void *user);
 void snap_paint_grid_canvas(cui_ctx *ui, cui_rect r, void *user);
 int snap_detect_zone_edges(float mx, float my, float cw, float ch, const snap_zone *z);
 /* The × that deletes a zone, top-right inside it, in the same screen-local
