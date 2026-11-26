@@ -16,6 +16,12 @@
 #define SNAP_DRAG_DEFAULT_SIZE_TOLERANCE_PT   2.0
 #define SNAP_DRAG_DEFAULT_TIMEOUT_MS          15000u
 
+/* A confirmed drag shows the tray only once the pointer comes within this
+ * distance below the tray, and hides it again past the larger one. The gap
+ * keeps it from flickering at the edge. */
+#define SNAP_DRAG_REVEAL_MARGIN_PT            64.0
+#define SNAP_DRAG_HIDE_MARGIN_PT              160.0
+
 typedef enum snap_drag_phase {
     SNAP_DRAG_IDLE = 0,
     SNAP_DRAG_ARMED = 1,
@@ -58,6 +64,7 @@ typedef struct snap_drag_state {
     uint32_t active_display_id;
     snap_tray_geometry tray_geom;
     snap_tray_hit current_hit;
+    bool tray_revealed;   /* pointer has come up to the tray during this drag */
 
     /* Per-drag temporary front-of-stack overrides (-1 = stack's default 0) */
     int front_overrides[SNAP_MAX_STACKS];

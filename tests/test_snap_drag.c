@@ -180,8 +180,68 @@ static void test_release_outside_and_mismatch_rejected(void) {
     assert(!intent.should_snap);
 }
 
+/* Moving a window around the middle of the screen must not bring up the tray;
+ * heading for the top does, and going well back down hides it again. */
+static void test_tray_reveals_near_top_only(void) {
+    snap_display displays[2];
+    snap_layout_set layouts;
+    snap_tray_config tray;
+    make_env(displays, &layouts, &tray);
+
+    snap_drag_state sm;
+    snap_drag_init(&sm, NULL);
+    snap_rect w0 = {500, 550, 600, 300};
+    assert(snap_drag_mouse_down(&sm, 100, (snap_point){700, 600}, true, 88, w0, 1));
+    uint64_t gen = sm.generation;
+    snap_drag_mouse_move(&sm, 110, (snap_point){740, 610}, displays, 2, &layouts, &tray);
+    assert(snap_drag_window_sample(&sm, 115, gen, 88, true, (snap_rect){540, 560, 600, 300},
+                                   displays, 2, &layouts, &tray));
+    assert(sm.phase == SNAP_DRAG_CONFIRMED);
+    assert(!snap_drag_overlay_visible(&sm));          /* confirmed, but far from the top */
+
+    double bottom = sm.tray_geom.panel_rect.y + sm.tray_geom.panel_rect.h;
+    double mid_x = sm.tray_geom.panel_rect.x + sm.tray_geom.panel_rect.w * 0.5;
+
+    /* Sideways across the middle: still hidden, nothing reported as changed */
+    assert(!snap_drag_mouse_move(&sm, 120, (snap_point){200, 610}, displays, 2, &layouts, &tray));
+    assert(!snap_drag_overlay_visible(&sm));
+
+    /* Just outside the reveal band: hidden */
+    snap_drag_mouse_move(&sm, 130, (snap_point){mid_x, bottom + SNAP_DRAG_REVEAL_MARGIN_PT + 1.0},
+                         displays, 2, &layouts, &tray);
+    assert(!snap_drag_overlay_visible(&sm));
+
+    /* Into the band: revealed, and the move reports a change so the overlay redraws */
+    assert(snap_drag_mouse_move(&sm, 140, (snap_point){mid_x, bottom + 10.0}, displays, 2, &layouts, &tray));
+    assert(snap_drag_overlay_visible(&sm));
+
+    /* Between the two margins: stays up (no flicker at the edge) */
+    snap_drag_mouse_move(&sm, 150, (snap_point){mid_x, bottom + SNAP_DRAG_REVEAL_MARGIN_PT + 40.0},
+                         displays, 2, &layouts, &tray);
+    assert(snap_drag_overlay_visible(&sm));
+
+    /* Hover a zone, then drag well back down: hidden, and the target is gone */
+    const snap_tray_zone_tile *t = &sm.tray_geom.tiles[0];
+    snap_point zp = {t->tile_rect.x + t->tile_rect.w * 0.5, t->tile_rect.y + t->tile_rect.h * 0.5};
+    snap_drag_mouse_move(&sm, 160, zp, displays, 2, &layouts, &tray);
+    assert(snap_drag_has_target(&sm, NULL));
+    assert(snap_drag_mouse_move(&sm, 170, (snap_point){mid_x, bottom + SNAP_DRAG_HIDE_MARGIN_PT + 1.0},
+                                displays, 2, &layouts, &tray));
+    assert(!snap_drag_overlay_visible(&sm));
+    assert(!snap_drag_has_target(&sm, NULL));
+
+    /* Released while hidden: the window stays where the user put it */
+    snap_drag_intent intent;
+    snap_drag_mouse_up(&sm, 180, (snap_point){mid_x, bottom + SNAP_DRAG_HIDE_MARGIN_PT + 1.0},
+                       displays, 2, &layouts, &tray, &intent);
+    assert(!intent.should_snap);
+    assert(sm.phase == SNAP_DRAG_IDLE);
+    assert(!sm.tray_revealed);
+}
+
 int main(void) {
     test_content_drag_and_resize_gated();
+    test_tray_reveals_near_top_only();
     test_valid_drag_display_crossing_and_dwell();
     test_timeout_cancellation();
     test_release_outside_and_mismatch_rejected();

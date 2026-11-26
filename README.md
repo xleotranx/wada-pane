@@ -4,7 +4,7 @@ A lightweight, native macOS menu-bar window snapping utility built in C99, Objec
 
 ## Features
 
-- **Drag-to-Snap Overlay**: Dragging a standard window reveals a frosted-glass layout tray on the active display. Hovering a zone previews the destination; releasing snaps the window. Ordinary clicks, text selection, tab dragging, and window resizes stay native.
+- **Drag-to-Snap Overlay**: Drag a standard window toward the top of the screen and a frosted-glass layout tray appears on that display; move it around anywhere else and nothing gets in the way. Hovering a zone previews the destination; releasing snaps the window. Ordinary clicks, text selection, tab dragging, and window resizes stay native.
 - **Screen-Shaped Layout Editor**: Arrange zones on a canvas shaped like your display — drag a zone to move it, drag its edge to resize, drag empty space to add one, or use **Add zone**. `Tab` cycles zones, arrows move the selected one, `Shift`+arrows resize it, `Delete` removes it. New layouts start from Full, Halves, Thirds, Main + Side, or Quarters. Built-in layouts are read-only; **Duplicate** makes an editable copy.
 - **Ordered Layout Tray**: The layouts in your tray appear, in order, while you drag a window. Click a layout to edit it, drag it to reorder, and see exactly where the tray will appear in the live preview.
 - **Global Keyboard Shortcuts & Undo**: Snap the focused window, move it to the next display, or undo the last snap from anywhere.
@@ -71,7 +71,7 @@ Run `--doctor` without starting input monitoring or moving windows:
 "./build/snap-debug/Wada Snap.app/Contents/MacOS/Wada Snap" --doctor
 ```
 
-See the drag tray without dragging — it follows the mouse for hover and the drop target, needs no permissions, and runs beside an installed copy (quit it from **Tray Preview** in the menu bar, or `Ctrl+C`):
+See the drag tray without dragging — move the pointer to the top of the screen to bring it up; it follows the mouse for hover and the drop target, needs no permissions, and runs beside an installed copy (quit it from **Tray Preview** in the menu bar, or `Ctrl+C`):
 
 ```bash
 "./build/snap-debug/Wada Snap.app/Contents/MacOS/Wada Snap" --preview-tray

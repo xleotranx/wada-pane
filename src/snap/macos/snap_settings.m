@@ -641,7 +641,7 @@ static void compose_snapping(cui_ctx *ui, snap_settings_ui_state *s, const snap_
         cui_canvas(ui, "tray_hero", CUI_FILL, CUI_PX(150), snap_paint_tray_hero, &hd, sizeof hd);
 
         /* The one sentence that teaches the gesture. The old pane never said it. */
-        cui_text(ui, wada_tr("Drag a window toward the edge of the screen. The tray appears and you drop the window on a layout."),
+        cui_text(ui, wada_tr("Drag a window to the top of the screen, then drop it on a layout."),
                  .size = 12, .color = CUI_COLOR_TEXT_MUTED);
 
         /* Header */

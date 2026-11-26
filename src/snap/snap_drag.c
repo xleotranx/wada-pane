@@ -32,6 +32,28 @@ static void recompute_tray(snap_drag_state *sm,
     snap_tray_compute_geometry(disp, layouts, tray_cfg, sm->front_overrides, &sm->tray_geom);
 }
 
+/* Show the tray when the pointer nears it from below, hide it once the pointer
+ * is well clear again. Hover and dwell only exist while it is shown. Returns
+ * true when visibility changed. */
+static bool update_reveal(snap_drag_state *sm, snap_point pt) {
+    bool was = sm->tray_revealed;
+    double bottom = sm->tray_geom.panel_rect.y + sm->tray_geom.panel_rect.h;
+    if (sm->tray_geom.panel_rect.h <= 0.0) {
+        sm->tray_revealed = false;
+    } else if (!was && pt.y <= bottom + SNAP_DRAG_REVEAL_MARGIN_PT) {
+        sm->tray_revealed = true;
+    } else if (was && pt.y > bottom + SNAP_DRAG_HIDE_MARGIN_PT) {
+        sm->tray_revealed = false;
+    }
+    if (!sm->tray_revealed) {
+        memset(&sm->current_hit, 0, sizeof sm->current_hit);
+        sm->dwell_active = false;
+        sm->dwell_stack = -1;
+        sm->dwell_slot = -1;
+    }
+    return was != sm->tray_revealed;
+}
+
 void snap_drag_init(snap_drag_state *sm, const snap_drag_config *cfg) {
     if (!sm) return;
     memset(sm, 0, sizeof *sm);
@@ -60,6 +82,7 @@ void snap_drag_cancel(snap_drag_state *sm) {
     sm->dwell_stack = -1;
     sm->dwell_slot = -1;
     sm->dwell_start_ms = 0;
+    sm->tray_revealed = false;
     memset(&sm->tray_geom, 0, sizeof sm->tray_geom);
     memset(&sm->current_hit, 0, sizeof sm->current_hit);
     reset_overrides(sm);
@@ -134,7 +157,9 @@ bool snap_drag_window_sample(snap_drag_state *sm,
 
     sm->phase = SNAP_DRAG_CONFIRMED;
     recompute_tray(sm, disp, layouts, tray_cfg);
-    sm->current_hit = snap_tray_hit_test(&sm->tray_geom, layouts, sm->last_pt);
+    if (update_reveal(sm, sm->last_pt)) {
+        sm->current_hit = snap_tray_hit_test(&sm->tray_geom, layouts, sm->last_pt);
+    }
     return true;
 }
 
@@ -165,8 +190,12 @@ bool snap_drag_mouse_move(snap_drag_state *sm,
         sm->dwell_slot = -1;
         memset(&sm->current_hit, 0, sizeof sm->current_hit);
         recompute_tray(sm, disp, layouts, tray_cfg);
+        sm->tray_revealed = false;   /* a new display's tray earns its own reveal */
         changed = true;
     }
+
+    if (update_reveal(sm, pt)) changed = true;
+    if (!sm->tray_revealed) return changed;
 
     snap_tray_hit next_hit = snap_tray_hit_test(&sm->tray_geom, layouts, pt);
     if (!hit_equal(&sm->current_hit, &next_hit)) {
@@ -216,7 +245,7 @@ bool snap_drag_tick(snap_drag_state *sm,
             sm->dwell_slot = -1;
 
             const snap_display *disp = snap_display_at_point(displays, display_count, sm->last_pt);
-            if (disp) {
+            if (disp && sm->tray_revealed) {
                 recompute_tray(sm, disp, layouts, tray_cfg);
                 sm->current_hit = snap_tray_hit_test(&sm->tray_geom, layouts, sm->last_pt);
             }
@@ -241,7 +270,8 @@ void snap_drag_mouse_up(snap_drag_state *sm,
     }
     if (!sm) return;
 
-    if (sm->phase == SNAP_DRAG_CONFIRMED && sm->current_hit.kind == SNAP_HIT_ZONE) {
+    if (sm->phase == SNAP_DRAG_CONFIRMED && sm->tray_revealed &&
+        sm->current_hit.kind == SNAP_HIT_ZONE) {
         const snap_display *disp = snap_display_at_point(displays, display_count, pt);
         if (disp && disp->id == sm->active_display_id) {
             snap_tray_hit final_hit = snap_tray_hit_test(&sm->tray_geom, layouts, pt);
@@ -263,11 +293,12 @@ void snap_drag_mouse_up(snap_drag_state *sm,
 }
 
 bool snap_drag_overlay_visible(const snap_drag_state *sm) {
-    return sm && sm->phase == SNAP_DRAG_CONFIRMED;
+    return sm && sm->phase == SNAP_DRAG_CONFIRMED && sm->tray_revealed;
 }
 
 bool snap_drag_has_target(const snap_drag_state *sm, snap_rect *out_rect) {
-    if (!sm || sm->phase != SNAP_DRAG_CONFIRMED || sm->current_hit.kind != SNAP_HIT_ZONE) {
+    if (!sm || sm->phase != SNAP_DRAG_CONFIRMED || !sm->tray_revealed ||
+        sm->current_hit.kind != SNAP_HIT_ZONE) {
         return false;
     }
     if (out_rect) *out_rect = sm->current_hit.dest_rect;

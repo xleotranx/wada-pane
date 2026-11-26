@@ -9,6 +9,7 @@
 #import "snap_storage.h"
 #import "snap_windows.h"
 
+#include "snap_drag.h"
 #include "snap_i18n.h"
 #include "wada.h"
 
@@ -24,6 +25,7 @@
     NSStatusItem *_status;
     NSTimer *_tick;
     BOOL _light;
+    BOOL _revealed;
 }
 
 - (void)loadSnapshot {
@@ -107,6 +109,16 @@
 
     snap_tray_geometry geom;
     snap_tray_compute_geometry(disp, &_snap.layouts, &_snap.tray, NULL, &geom);
+    /* The same reveal rule as a real drag: up near the tray shows it, well
+     * below hides it. */
+    double bottom = geom.panel_rect.y + geom.panel_rect.h;
+    if (!_revealed && pt.y <= bottom + SNAP_DRAG_REVEAL_MARGIN_PT) _revealed = YES;
+    else if (_revealed && pt.y > bottom + SNAP_DRAG_HIDE_MARGIN_PT) _revealed = NO;
+    if (!_revealed) {
+        [_overlay hideAll];
+        return;
+    }
+
     snap_tray_hit hit = snap_tray_hit_test(&geom, &_snap.layouts, pt);
     [_overlay showTray:&geom layouts:&_snap.layouts activeHit:&hit dwellProgress:0.0];
     if (hit.kind == SNAP_HIT_ZONE) {
@@ -132,7 +144,7 @@ int snap_preview_tray_run(void) {
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         SnapTrayPreview *preview = [[SnapTrayPreview alloc] init];
         app.delegate = preview;
-        fprintf(stderr, "preview: hover the tray to see the drop target. "
+        fprintf(stderr, "preview: move the pointer to the top of the screen to bring up the tray. "
                         "Quit from \"Tray Preview\" in the menu bar or with Ctrl+C.\n");
         [app run];
         wada_scope_destroy(sc);

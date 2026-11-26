@@ -76,7 +76,7 @@ static const wada_i18n_pair k_snap_strings[] = {
     {"Add layout", "Thêm bố cục"},
     {"%s  ·  %d zone", "%s  ·  %d vùng"},
     {"%s  ·  %d zones", "%s  ·  %d vùng"},
-    {"Drag a window toward the edge of the screen. The tray appears and you drop the window on a layout.", "Kéo cửa sổ về mép màn hình. Khay bố cục hiện ra và bạn thả cửa sổ vào một bố cục."},
+    {"Drag a window to the top of the screen, then drop it on a layout.", "Kéo cửa sổ lên đỉnh màn hình, rồi thả vào một bố cục."},
     {"Wada Snap needs Accessibility to arrange windows.", "Wada Snap cần quyền Trợ năng để sắp xếp cửa sổ."},
     {"Wada Snap needs Input Monitoring to see window drags.", "Wada Snap cần quyền Giám sát nhập liệu để nhận diện thao tác kéo."},
     {"Edit", "Sửa"},

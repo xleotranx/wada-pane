@@ -11,6 +11,12 @@ behaviour, and this one does.
   build can be checked straight away.
 
 ### Changed
+- The tray appears only when a dragged window heads for the top of the screen
+  (within 64pt of the tray), and hides again if you drag well back down
+  (160pt). Moving a window around the middle no longer brings it up, and a
+  release while it is hidden leaves the window where you dropped it. The
+  Snapping pane now says so: "Drag a window to the top of the screen, then
+  drop it on a layout."
 - Light/dark and English/Tiếng Việt follow macOS. The Theme and Language
   settings are gone; pick a per-app language in System Settings if needed.
 - The menu bar is Undo Last Snap, Pause Snapping, Settings…, Quit. Settings…
