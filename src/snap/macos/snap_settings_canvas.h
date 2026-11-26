@@ -41,17 +41,21 @@ typedef struct snap_grid_canvas_data {
     int hover_zone;
     int hover_edges;
     bool has_draft;
-    bool draft_is_new;
     snap_zone draft_zone;
     bool draft_valid;
     bool light_theme;
     bool readonly;               /* built-in: no grips, no edits */
     bool dragging;               /* a zone is being moved or resized */
+    bool can_delete;             /* more than one zone: hovered/selected zones show a × */
+    int delete_hover;            /* zone whose × is under the pointer, or -1 */
 } snap_grid_canvas_data;
 
 void snap_paint_tray_item_thumb(cui_ctx *ui, cui_rect r, void *user);
 void snap_paint_tray_hero(cui_ctx *ui, cui_rect r, void *user);
 void snap_paint_grid_canvas(cui_ctx *ui, cui_rect r, void *user);
 int snap_detect_zone_edges(float mx, float my, float cw, float ch, const snap_zone *z);
+/* The × that deletes a zone, top-right inside it, in the same screen-local
+ * coordinates as snap_detect_zone_edges. */
+cui_rect snap_zone_delete_rect(float cw, float ch, const snap_zone *z);
 
 #endif /* SNAP_SETTINGS_CANVAS_H */

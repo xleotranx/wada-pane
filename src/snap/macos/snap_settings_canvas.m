@@ -196,6 +196,18 @@ void snap_paint_grid_canvas(cui_ctx *ui, cui_rect r, void *user) {
     cui_color screenEdge = light ? snap_rgba(219, 224, 233, 255) : snap_rgba(52, 57, 68, 255);
     cui_draw_rect_border(ui, sc, snap_corners(8.0f), screenFill, screenEdge, 1.0f);
 
+    /* The 12×12 cells zones snap to, always shown so every drag lands where
+     * you can see it will. */
+    {
+        cui_color cell = light ? snap_rgba(241, 243, 248, 255) : snap_rgba(27, 30, 37, 255);
+        for (int i = 1; i < SNAP_GRID_SIZE; i++) {
+            float fx = sc.x + sc.w * (float)i / (float)SNAP_GRID_SIZE;
+            float fy = sc.y + sc.h * (float)i / (float)SNAP_GRID_SIZE;
+            cui_draw_line(ui, (cui_vec2){fx, sc.y}, (cui_vec2){fx, sc.y + sc.h}, 1.0f, cell);
+            cui_draw_line(ui, (cui_vec2){sc.x, fy}, (cui_vec2){sc.x + sc.w, fy}, 1.0f, cell);
+        }
+    }
+
     /* Guides at the divisions people actually use — thirds and halves. */
     cui_color guide = light ? snap_rgba(233, 237, 244, 255) : snap_rgba(32, 36, 44, 255);
     const float cuts[3] = {1.0f / 3.0f, 0.5f, 2.0f / 3.0f};
@@ -213,7 +225,7 @@ void snap_paint_grid_canvas(cui_ctx *ui, cui_rect r, void *user) {
         const snap_zone *z = &d->layout.zones[i];
         bool is_sel = (i == d->selected_zone);
         bool is_hov = (i == d->hover_zone);
-        if (d->has_draft && !d->draft_is_new && is_sel) continue;
+        if (d->has_draft && is_sel) continue;
 
         cui_rect zr = {sc.x + z->x * cw + 2.0f, sc.y + z->y * ch + 2.0f,
                        z->w * cw - 4.0f, z->h * ch - 4.0f};
@@ -242,6 +254,18 @@ void snap_paint_grid_canvas(cui_ctx *ui, cui_rect r, void *user) {
             cui_draw_rect_border(ui, (cui_rect){zr.x + zr.w - hs + 1, zr.y - 1, hs, hs}, snap_corners(2.5f), grip, bg, 1.0f);
             cui_draw_rect_border(ui, (cui_rect){zr.x - 1, zr.y + zr.h - hs + 1, hs, hs}, snap_corners(2.5f), grip, bg, 1.0f);
             cui_draw_rect_border(ui, (cui_rect){zr.x + zr.w - hs + 1, zr.y + zr.h - hs + 1, hs, hs}, snap_corners(2.5f), grip, bg, 1.0f);
+        }
+
+        if (d->can_delete && !d->readonly && !d->dragging && (is_hov || is_sel)) {
+            cui_rect lr = snap_zone_delete_rect(cw, ch, z);
+            cui_rect xr = {sc.x + lr.x, sc.y + lr.y, lr.w, lr.h};
+            bool hot = (d->delete_hover == i);
+            cui_color disc = hot ? snap_rgba(220, 38, 38, 255) : snap_rgba(239, 68, 68, 235);
+            cui_draw_rect_border(ui, xr, snap_corners(xr.w * 0.5f), disc, snap_rgba(255, 255, 255, 200), 1.0f);
+            float cx = xr.x + xr.w * 0.5f, cy = xr.y + xr.h * 0.5f, k = 3.5f;
+            cui_color white = snap_rgba(255, 255, 255, 255);
+            cui_draw_line(ui, (cui_vec2){cx - k, cy - k}, (cui_vec2){cx + k, cy + k}, 1.6f, white);
+            cui_draw_line(ui, (cui_vec2){cx - k, cy + k}, (cui_vec2){cx + k, cy - k}, 1.6f, white);
         }
 
         if (is_hov && !d->readonly && d->hover_edges != 0) {
@@ -286,4 +310,13 @@ int snap_detect_zone_edges(float mx, float my, float cw, float ch, const snap_zo
     if (my - y0 <= m_y) edges |= SNAP_EDGE_TOP;
     else if (y1 - my <= m_y) edges |= SNAP_EDGE_BOTTOM;
     return edges;
+}
+
+cui_rect snap_zone_delete_rect(float cw, float ch, const snap_zone *z) {
+    float zx = z->x * cw + 2.0f, zy = z->y * ch + 2.0f;
+    float zw = z->w * cw - 4.0f, zh = z->h * ch - 4.0f;
+    float size = fminf(18.0f, fminf(zw, zh) - 8.0f);
+    if (size < 10.0f) size = 10.0f;
+    float inset = 6.0f;
+    return (cui_rect){zx + zw - inset - size, zy + inset, size, size};
 }

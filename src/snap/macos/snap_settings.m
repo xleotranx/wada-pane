@@ -22,8 +22,7 @@ typedef enum snap_settings_screen {
 typedef enum snap_grid_drag_mode {
     SNAP_GRID_DRAG_NONE = 0,
     SNAP_GRID_DRAG_MOVE = 1,
-    SNAP_GRID_DRAG_RESIZE = 2,
-    SNAP_GRID_DRAG_CREATE = 3
+    SNAP_GRID_DRAG_RESIZE = 2
 } snap_grid_drag_mode;
 
 typedef struct snap_settings_ui_state {
@@ -44,6 +43,8 @@ typedef struct snap_settings_ui_state {
     bool drag_draft_valid;
     int hover_zone_idx;
     int hover_edges;
+    int hover_delete;      /* zone whose × is under the pointer, or -1 */
+    bool press_consumed;   /* this press already did something; ignore it until release */
     char rename_buf[SNAP_MAX_NAME_BYTES];
     char rename_for_id[SNAP_MAX_ID_BYTES];
 
@@ -87,15 +88,6 @@ static bool cui_rect_contains_pt(cui_rect r, cui_vec2 p) {
 static const char *layout_display_name(const snap_layout *lay) {
     if (!lay) return "";
     return lay->builtin ? wada_tr(lay->name) : lay->name;
-}
-
-static int next_zone_number(const snap_layout *lay) {
-    int max_n = lay->zone_count;
-    for (int i = 0; i < lay->zone_count; i++) {
-        int n = 0;
-        if (sscanf(lay->zones[i].id, "z%d", &n) == 1 && n > max_n) max_n = n;
-    }
-    return max_n + 1;
 }
 
 /* ---- Tray: one ordered list of layouts ---- */
@@ -196,6 +188,7 @@ static bool create_layout(snap_settings_ui_state *s, int tpl) {
     snprintf(s->edit_id, sizeof s->edit_id, "%s", lay.id);
     s->selected_zone_idx = 0;
     s->drag_mode = SNAP_GRID_DRAG_NONE;
+    s->hover_delete = -1;
     s->screen = SNAP_SCREEN_EDITOR;
     s->error_banner[0] = '\0';
     return true;
@@ -209,6 +202,7 @@ static void open_editor(snap_settings_ui_state *s, const snap_layout *lay) {
     s->drag_mode = SNAP_GRID_DRAG_NONE;
     s->hover_zone_idx = -1;
     s->hover_edges = 0;
+    s->hover_delete = -1;
     s->error_banner[0] = '\0';
 }
 
@@ -223,24 +217,18 @@ static void sync_rename_buffer(snap_settings_ui_state *s, const snap_layout *lay
 static void apply_canvas_cursor(snap_grid_drag_mode drag_mode, int hover_zone, int hover_edges, int drag_edges) {
     int edges = (drag_mode == SNAP_GRID_DRAG_RESIZE) ? drag_edges : hover_edges;
     bool on_zone = (drag_mode != SNAP_GRID_DRAG_NONE) || (hover_zone >= 0);
-    if (!on_zone) {
-        [[NSCursor arrowCursor] set];
-        return;
-    }
+    NSCursor *c = [NSCursor arrowCursor];
     if (drag_mode == SNAP_GRID_DRAG_MOVE) {
-        [[NSCursor closedHandCursor] set];
-        return;
+        c = [NSCursor closedHandCursor];
+    } else if (on_zone) {
+        bool horiz = (edges & (SNAP_EDGE_LEFT | SNAP_EDGE_RIGHT)) != 0;
+        bool vert = (edges & (SNAP_EDGE_TOP | SNAP_EDGE_BOTTOM)) != 0;
+        if (horiz && vert) c = [NSCursor crosshairCursor];
+        else if (horiz) c = [NSCursor resizeLeftRightCursor];
+        else if (vert) c = [NSCursor resizeUpDownCursor];
+        else c = [NSCursor openHandCursor];
     }
-    if (drag_mode == SNAP_GRID_DRAG_CREATE) {
-        [[NSCursor crosshairCursor] set];
-        return;
-    }
-    bool horiz = (edges & (SNAP_EDGE_LEFT | SNAP_EDGE_RIGHT)) != 0;
-    bool vert = (edges & (SNAP_EDGE_TOP | SNAP_EDGE_BOTTOM)) != 0;
-    if (horiz && vert) [[NSCursor crosshairCursor] set];
-    else if (horiz) [[NSCursor resizeLeftRightCursor] set];
-    else if (vert) [[NSCursor resizeUpDownCursor] set];
-    else [[NSCursor openHandCursor] set];
+    snap_cui_set_cursor_override(c);
 }
 
 /* ---- Editor ---- */
@@ -321,12 +309,13 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
         cd.hover_zone = s->hover_zone_idx;
         cd.hover_edges = s->hover_edges;
         cd.has_draft = (s->drag_mode != SNAP_GRID_DRAG_NONE);
-        cd.draft_is_new = (s->drag_mode == SNAP_GRID_DRAG_CREATE);
         cd.draft_zone = s->drag_draft;
         cd.draft_valid = s->drag_draft_valid;
         cd.light_theme = snap->prefs.light_theme;
         cd.readonly = lay.builtin;
         cd.dragging = (s->drag_mode != SNAP_GRID_DRAG_NONE);
+        cd.can_delete = (lay.zone_count > 1);
+        cd.delete_hover = s->hover_delete;
 
         cui_canvas_result cres = cui_canvas(ui, "snap_grid_canvas", CUI_FILL, CUI_FILL,
                                             snap_paint_grid_canvas, &cd, sizeof cd);
@@ -351,6 +340,14 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
                 snap_a11y_add(SNAP_A11Y_TEXT, sel, NULL,
                               (cui_rect){cres.rect.x + 8.0f, cres.rect.y + 8.0f, 260.0f, 22.0f},
                               true, false);
+                if (lay.zone_count > 1) {
+                    snap_canvas_geo xg = snap_canvas_geometry(cres.rect);
+                    cui_rect lr = snap_zone_delete_rect(xg.cell_w, xg.cell_h,
+                                                        &lay.zones[s->selected_zone_idx]);
+                    snap_a11y_add(SNAP_A11Y_BUTTON, wada_tr("Delete zone"), NULL,
+                                  (cui_rect){xg.screen.x + lr.x, xg.screen.y + lr.y, lr.w, lr.h},
+                                  true, false);
+                }
             }
         }
 
@@ -383,7 +380,29 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
                 }
             }
         }
-        apply_canvas_cursor(s->drag_mode, s->hover_zone_idx, s->hover_edges, s->drag_edges);
+        /* The × on the hovered or selected zone wins over the edge it sits on. */
+        s->hover_delete = -1;
+        if (cres.hovered && inside && !lay.builtin && lay.zone_count > 1 &&
+            s->drag_mode == SNAP_GRID_DRAG_NONE) {
+            int cands[2] = {s->hover_zone_idx, s->selected_zone_idx};
+            for (int k = 0; k < 2; k++) {
+                int zi = cands[k];
+                if (zi < 0 || zi >= lay.zone_count) continue;
+                cui_rect xr = snap_zone_delete_rect(cw, ch, &lay.zones[zi]);
+                if (mx >= xr.x && my >= xr.y && mx < xr.x + xr.w && my < xr.y + xr.h) {
+                    s->hover_delete = zi;
+                    s->hover_zone_idx = zi;
+                    s->hover_edges = 0;
+                    break;
+                }
+            }
+        }
+        /* Only over the canvas or mid-drag: elsewhere the buttons keep theirs. */
+        if (s->hover_delete >= 0) {
+            snap_cui_set_cursor_override([NSCursor pointingHandCursor]);
+        } else if (cres.hovered || s->drag_mode != SNAP_GRID_DRAG_NONE) {
+            apply_canvas_cursor(s->drag_mode, s->hover_zone_idx, s->hover_edges, s->drag_edges);
+        }
 
         if (!lay.builtin) {
             /* Keyboard path, so the canvas is not drag-only: Tab cycles the
@@ -423,13 +442,20 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
                 request_delete_zone = true;
             }
 
-            if (cres.pressed && inside && s->drag_mode == SNAP_GRID_DRAG_NONE) {
+            if (!cres.pressed) s->press_consumed = false;
+            if (cres.pressed && inside && s->drag_mode == SNAP_GRID_DRAG_NONE && !s->press_consumed) {
+                /* One press, one action: it deletes, starts a drag, or (on empty
+                 * space) does nothing. New zones come only from Add zone. */
+                s->press_consumed = true;
                 int hit_i = -1, hit_edges = 0;
                 for (int i = 0; i < lay.zone_count; i++) {
                     int edges = snap_detect_zone_edges(mx, my, cw, ch, &lay.zones[i]);
                     if (edges >= 0) { hit_i = i; hit_edges = edges; break; }
                 }
-                if (hit_i >= 0) {
+                if (s->hover_delete >= 0) {
+                    s->selected_zone_idx = s->hover_delete;
+                    request_delete_zone = true;
+                } else if (hit_i >= 0) {
                     s->selected_zone_idx = hit_i;
                     s->drag_zone_idx = hit_i;
                     s->drag_edges = hit_edges;
@@ -439,18 +465,6 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
                     s->drag_orig = lay.zones[hit_i];
                     s->drag_draft = lay.zones[hit_i];
                     s->drag_draft_valid = true;
-                } else {
-                    s->drag_mode = SNAP_GRID_DRAG_CREATE;
-                    s->drag_zone_idx = -1;
-                    s->drag_anchor_cx = cell_x;
-                    s->drag_anchor_cy = cell_y;
-                    memset(&s->drag_draft, 0, sizeof s->drag_draft);
-                    snprintf(s->drag_draft.id, sizeof s->drag_draft.id, "z%d", next_zone_number(&lay));
-                    s->drag_draft.x = cell_x;
-                    s->drag_draft.y = cell_y;
-                    s->drag_draft.w = 1;
-                    s->drag_draft.h = 1;
-                    s->drag_draft_valid = false;
                 }
             } else if (cres.pressed && s->drag_mode != SNAP_GRID_DRAG_NONE) {
                 snap_zone draft = s->drag_orig;
@@ -476,29 +490,18 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
                     if (s->drag_edges & SNAP_EDGE_TOP) { y0 = edge_y; if (y0 >= y1) y0 = y1 - 1; }
                     if (s->drag_edges & SNAP_EDGE_BOTTOM) { y1 = edge_y; if (y1 <= y0) y1 = y0 + 1; }
                     draft.x = x0; draft.y = y0; draft.w = x1 - x0; draft.h = y1 - y0;
-                } else if (s->drag_mode == SNAP_GRID_DRAG_CREATE) {
-                    draft = s->drag_draft;
-                    int x0 = (cell_x < s->drag_anchor_cx) ? cell_x : s->drag_anchor_cx;
-                    int y0 = (cell_y < s->drag_anchor_cy) ? cell_y : s->drag_anchor_cy;
-                    int x1 = ((cell_x > s->drag_anchor_cx) ? cell_x : s->drag_anchor_cx) + 1;
-                    int y1 = ((cell_y > s->drag_anchor_cy) ? cell_y : s->drag_anchor_cy) + 1;
-                    draft.x = x0; draft.y = y0; draft.w = x1 - x0; draft.h = y1 - y0;
                 }
                 s->drag_draft = draft;
                 snap_layout test_lay = lay;
-                s->drag_draft_valid = (s->drag_mode == SNAP_GRID_DRAG_CREATE)
-                    ? (snap_layout_add_zone(&test_lay, &draft, NULL) == WADA_OK)
-                    : (snap_layout_update_zone(&test_lay, s->drag_zone_idx, &draft, NULL) == WADA_OK);
+                s->drag_draft_valid =
+                    (snap_layout_update_zone(&test_lay, s->drag_zone_idx, &draft, NULL) == WADA_OK);
             } else if (!cres.pressed && s->drag_mode != SNAP_GRID_DRAG_NONE) {
                 if (s->drag_draft_valid) {
                     snap_layout edited = lay;
                     wada_err err;
                     wada_err_clear(&err);
-                    wada_status st = (s->drag_mode == SNAP_GRID_DRAG_CREATE)
-                        ? snap_layout_add_zone(&edited, &s->drag_draft, &err)
-                        : snap_layout_update_zone(&edited, s->drag_zone_idx, &s->drag_draft, &err);
+                    wada_status st = snap_layout_update_zone(&edited, s->drag_zone_idx, &s->drag_draft, &err);
                     if (st == WADA_OK && [s->agent saveCustomLayout:&edited errorOut:&err]) {
-                        if (s->drag_mode == SNAP_GRID_DRAG_CREATE) s->selected_zone_idx = edited.zone_count - 1;
                         s->error_banner[0] = '\0';
                         lay = edited;
                     } else {
@@ -511,22 +514,15 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
 
         /* Hint line, with the one contextual action */
         if (!lay.builtin) {
-            /* Wraps instead of squeezing the two buttons when the pane is narrow
-             * or the language is long. */
+            /* Wraps instead of squeezing the button when the pane is narrow or
+             * the language is long. Deleting a zone is its own × on the canvas. */
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8, .wrap = true) {
-                cui_text(ui, wada_tr("Drag a zone to move it, drag its edge to resize, drag empty space to add one."),
+                cui_text(ui, wada_tr("Drag a zone to move it, or its edge to resize it."),
                          .size = 12, .color = CUI_COLOR_TEXT_MUTED);
                 bool add_zone_hit = cui_button(ui, wada_tr("Add zone"), .icon = CUI_ICON_PLUS,
                                                .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM);
                 a11y_reg(ui, SNAP_A11Y_BUTTON, wada_tr("Add zone"), NULL, true, false);
                 if (add_zone_hit) request_add_zone = true;
-
-                if (lay.zone_count > 1) {
-                    bool zone_hit = cui_button(ui, wada_tr("Delete zone"), .icon = CUI_ICON_TRASH_2,
-                                               .variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM);
-                    a11y_reg(ui, SNAP_A11Y_BUTTON, wada_tr("Delete zone"), NULL, true, false);
-                    if (zone_hit) request_delete_zone = true;
-                }
             }
         }
     }
@@ -1049,6 +1045,7 @@ static void settings_compose(cui_ctx *ui, void *user) {
     memset(&_uiState, 0, sizeof _uiState);
     _uiState.agent = agent;
     _uiState.row_press = -1;
+    _uiState.hover_delete = -1;
     return self;
 }
 
@@ -1236,6 +1233,7 @@ void snap_settings_a11y_probe(const char *script, int screenIndex) {
         memset(&st, 0, sizeof st);
         st.agent = stub;
         st.row_press = -1;
+        st.hover_delete = -1;
         st.active_tab = (screenIndex == 1) ? SNAP_SETTINGS_TAB_GENERAL : SNAP_SETTINGS_TAB_SNAPPING;
         if (screenIndex >= 2) {
             st.screen = SNAP_SCREEN_EDITOR;
@@ -1368,6 +1366,7 @@ BOOL snap_settings_render_screenshots(const char *outDir, BOOL lightTheme) {
     memset(&st, 0, sizeof st);
     st.agent = stub;
     st.row_press = -1;
+    st.hover_delete = -1;
 
     const char *names[3] = {"snapping", "general", "editor"};
     for (int t = 0; t < 3; t++) {

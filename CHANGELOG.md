@@ -17,6 +17,12 @@ behaviour, and this one does.
   release while it is hidden leaves the window where you dropped it. The
   Snapping pane now says so: "Drag a window to the top of the screen, then
   drop it on a layout."
+- The layout editor always shows the 12×12 cells zones snap to, with the
+  thirds and halves drawn a little stronger on top.
+- Zones come only from **Add zone**: dragging empty grid space no longer
+  draws one. A hovered (or selected) zone shows a × at its top-right that
+  removes it, replacing the separate Delete zone button. The editor's cursor
+  no longer flickers between hand and arrow over zone edges.
 - Light/dark and English/Tiếng Việt follow macOS. The Theme and Language
   settings are gone; pick a per-app language in System Settings if needed.
 - The menu bar is Undo Last Snap, Pause Snapping, Settings…, Quit. Settings…

@@ -33,6 +33,9 @@ typedef struct snap_a11y_item {
 
 #define SNAP_A11Y_MAX_ITEMS 96
 
+/* Use this cursor at the end of the current frame instead of CUI's own. */
+void snap_cui_set_cursor_override(NSCursor *cursor);
+
 void snap_a11y_begin(void);
 bool snap_a11y_add(int role, const char *label, const char *value,
                    cui_rect frame, bool enabled, bool selected);

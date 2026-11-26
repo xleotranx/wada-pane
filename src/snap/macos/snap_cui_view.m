@@ -89,6 +89,15 @@ static cui_key key_from_keycode(unsigned short code) {
     }
 }
 
+/* A cursor the composer chose for this frame (the layout canvas). It is applied
+ * in CUI's own end-of-frame cursor step instead of beside it, so the two never
+ * take turns and the pointer does not flicker. */
+static NSCursor *s_cursor_override;
+
+void snap_cui_set_cursor_override(NSCursor *cursor) {
+    s_cursor_override = cursor;
+}
+
 static void apply_cui_cursor(cui_cursor cur) {
     NSCursor *ns = [NSCursor arrowCursor];
     switch (cur) {
@@ -100,7 +109,9 @@ static void apply_cui_cursor(cui_cursor cur) {
         case CUI_CURSOR_NOT_ALLOWED: ns = [NSCursor operationNotAllowedCursor]; break;
         default: ns = [NSCursor arrowCursor]; break;
     }
-    [ns set];
+    if (s_cursor_override) ns = s_cursor_override;
+    s_cursor_override = nil;
+    if ([NSCursor currentCursor] != ns) [ns set];
 }
 
 
