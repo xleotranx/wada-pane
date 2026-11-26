@@ -131,10 +131,88 @@ static void test_onscreen_window_correlation(void) {
     assert(!ov_matched[0] && ov_matched[1]);
 }
 
+static void test_workspace_auto_launch_planning(void) {
+    snap_display displays[2] = {
+        {1, {0, 0, 1920, 1080}, {0, 0, 1920, 1040}, 1.0, true, "\\\\.\\DISPLAY1:1920x1080"},
+        {2, {1920, 0, 1920, 1080}, {1920, 0, 1920, 1040}, 1.0, false, "\\\\.\\DISPLAY2:1920x1080"}
+    };
+
+    const char *salt = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    char h_a[SNAP_TITLE_HASH_CAP], h_b[SNAP_TITLE_HASH_CAP];
+    snap_title_digest(salt, "Window A", h_a);
+    snap_title_digest(salt, "Window B", h_b);
+
+    snap_live_window live[2];
+    memset(live, 0, sizeof live);
+    live[0] = (snap_live_window){
+        .live_id = 1, .bundle_id = "Code.exe", .role = "Win32Window",
+        .frame = {0, 0, 960, 1040}, .display_id = 1, .eligible = true,
+        .app_name = "", .app_path = "C:\\Program Files\\Microsoft VS Code\\Code.exe"
+    };
+    snprintf(live[0].title_hash, sizeof live[0].title_hash, "%s", h_a);
+
+    live[1] = (snap_live_window){
+        .live_id = 2, .bundle_id = "chrome.exe", .role = "Win32Window",
+        .frame = {1920, 0, 960, 1040}, .display_id = 2, .eligible = true,
+        .app_name = "Google Chrome", .app_path = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+    };
+    snprintf(live[1].title_hash, sizeof live[1].title_hash, "%s", h_b);
+
+    snap_group grp;
+    assert(snap_group_capture("ws.1", "Dev", live, 2, displays, 2, &grp, NULL) == 2);
+    assert(strcmp(grp.windows[0].app_name, "Code") == 0); /* fallback strips .exe */
+    assert(strcmp(grp.windows[1].app_name, "Google Chrome") == 0);
+    assert(grp.windows[0].launch_if_missing == true);
+    assert(grp.windows[1].launch_if_missing == true);
+
+    /* 1. Both apps closed -> both planned as SNAP_RESTORE_LAUNCH */
+    snap_restore_plan plan;
+    snap_group_plan_restore(&grp, NULL, 0, displays, 2, &plan);
+    assert(plan.matched_count == 0);
+    assert(plan.launch_count == 2);
+    assert(plan.skipped_missing == 0);
+    assert(plan.items[0].kind == SNAP_RESTORE_LAUNCH);
+    assert(plan.items[1].kind == SNAP_RESTORE_LAUNCH);
+    assert(plan.items[1].target_display_id == 2);
+    assert(plan.items[1].target_frame.x >= 1920.0);
+
+    /* 2. Disable auto-launch on first entry -> skipped_missing=1, launch_count=1 */
+    grp.windows[0].launch_if_missing = false;
+    snap_group_plan_restore(&grp, NULL, 0, displays, 2, &plan);
+    assert(plan.launch_count == 1);
+    assert(plan.skipped_missing == 1);
+    assert(plan.items[0].kind == SNAP_RESTORE_SKIPPED_MISSING);
+    assert(plan.items[1].kind == SNAP_RESTORE_LAUNCH);
+    grp.windows[0].launch_if_missing = true;
+
+    /* 3. One app already running, one closed -> 1 MOVE + 1 LAUNCH */
+    snap_live_window cur_only_code = live[0];
+    cur_only_code.live_id = 77;
+    snap_group_plan_restore(&grp, &cur_only_code, 1, displays, 2, &plan);
+    assert(plan.matched_count == 1);
+    assert(plan.launch_count == 1);
+    assert(plan.items[0].kind == SNAP_RESTORE_MOVE && plan.items[0].live_id == 77);
+    assert(plan.items[1].kind == SNAP_RESTORE_LAUNCH);
+
+    /* 4. Unplugged external display -> launch falls back to primary display */
+    snap_group_plan_restore(&grp, NULL, 0, displays, 1, &plan);
+    assert(plan.launch_count == 2);
+    assert(plan.items[1].kind == SNAP_RESTORE_LAUNCH);
+    assert(plan.items[1].fallback_to_primary == true);
+    assert(plan.items[1].target_display_id == 1);
+
+    /* 5. Remove entry helper shifts remaining entries cleanly */
+    assert(snap_group_remove_entry(&grp, 0) == true);
+    assert(grp.window_count == 1);
+    assert(strcmp(grp.windows[0].bundle_id, "chrome.exe") == 0);
+    assert(snap_group_remove_entry(&grp, 1) == false);
+}
+
 int main(void) {
     test_same_app_restore_and_release_gate();
     test_display_fallback_and_single_window();
     test_onscreen_window_correlation();
+    test_workspace_auto_launch_planning();
     printf("snap_group_tests: OK\n");
     return 0;
 }

@@ -207,6 +207,7 @@ elseif(WIN32 AND WADA_BUILD_SNAP)
         bcrypt
         ole32
         uuid
+        version
     )
 endif()
 

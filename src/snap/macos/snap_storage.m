@@ -275,7 +275,11 @@ static NSDictionary *encode_group_dict(const snap_group *g) {
                 @"h": @(e->norm_frame.h)
             },
             @"display_descriptor": [NSString stringWithUTF8String:e->display_descriptor],
-            @"display_id": @(e->display_id)
+            @"display_id": @(e->display_id),
+            @"app_name": [NSString stringWithUTF8String:e->app_name],
+            @"app_path": [NSString stringWithUTF8String:e->app_path],
+            @"launch_args": [NSString stringWithUTF8String:e->launch_args],
+            @"launch_if_missing": @(e->launch_if_missing)
         }];
     }
     return @{
@@ -315,12 +319,17 @@ static wada_status decode_group_dict(NSDictionary *dict, snap_group *out,
         NSDictionary *wd = wins[(NSUInteger)i];
         if (![wd isKindOfClass:[NSDictionary class]]) continue;
         snap_group_entry *e = &out->windows[i];
+        e->launch_if_missing = true;
         if ([wd[@"bundle_id"] isKindOfClass:[NSString class]]) copy_cstr(e->bundle_id, sizeof e->bundle_id, wd[@"bundle_id"]);
         if ([wd[@"role"] isKindOfClass:[NSString class]]) copy_cstr(e->role, sizeof e->role, wd[@"role"]);
         if ([wd[@"ax_identifier"] isKindOfClass:[NSString class]]) copy_cstr(e->ax_identifier, sizeof e->ax_identifier, wd[@"ax_identifier"]);
         if ([wd[@"title_hash"] isKindOfClass:[NSString class]]) copy_cstr(e->title_hash, sizeof e->title_hash, wd[@"title_hash"]);
         if ([wd[@"display_descriptor"] isKindOfClass:[NSString class]]) copy_cstr(e->display_descriptor, sizeof e->display_descriptor, wd[@"display_descriptor"]);
         if ([wd[@"display_id"] isKindOfClass:[NSNumber class]]) e->display_id = [wd[@"display_id"] unsignedIntValue];
+        if ([wd[@"app_name"] isKindOfClass:[NSString class]]) copy_cstr(e->app_name, sizeof e->app_name, wd[@"app_name"]);
+        if ([wd[@"app_path"] isKindOfClass:[NSString class]]) copy_cstr(e->app_path, sizeof e->app_path, wd[@"app_path"]);
+        if ([wd[@"launch_args"] isKindOfClass:[NSString class]]) copy_cstr(e->launch_args, sizeof e->launch_args, wd[@"launch_args"]);
+        if ([wd[@"launch_if_missing"] isKindOfClass:[NSNumber class]]) e->launch_if_missing = [wd[@"launch_if_missing"] boolValue];
         NSDictionary *nf = wd[@"norm_frame"];
         if ([nf isKindOfClass:[NSDictionary class]]) {
             e->norm_frame.x = [nf[@"x"] doubleValue];

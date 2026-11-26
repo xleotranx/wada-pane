@@ -18,6 +18,7 @@
 #include "wada_i18n.h"
 #include "wada_id.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,17 +27,52 @@
 #define WM_SNAP_INPUT      (WM_APP + 2)
 #define WM_SNAP_ACTIVATE   (WM_APP + 3)
 
-#define TIMER_DRAG_TICK    1
-#define TIMER_APPLY_SNAP   2
+#define TIMER_DRAG_TICK         1
+#define TIMER_APPLY_SNAP        2
+#define TIMER_WORKSPACE_RESTORE 3
 
 #define IDM_UNDO           1001
 #define IDM_PAUSE          1002
 #define IDM_SETTINGS       1003
 #define IDM_QUIT           1004
+#define IDM_WS_SAVE        1010
+#define IDM_WS_MANAGE      1011
+#define IDM_WS_RESTORE_BASE 2000
 
 static const WCHAR kAgentClass[] = L"WadaSnapAgentWindow";
 static const WCHAR kRunKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const WCHAR kRunValue[] = L"WadaSnap";
+
+typedef enum snap_launch_slot_state {
+    SNAP_SLOT_PENDING = 0,
+    SNAP_SLOT_SETTLING = 1,
+    SNAP_SLOT_DONE = 2,
+    SNAP_SLOT_FAILED = 3
+} snap_launch_slot_state;
+
+typedef struct snap_launch_slot {
+    snap_launch_slot_state state;
+    char bundle_id[SNAP_BUNDLE_ID_CAP];
+    char app_path[SNAP_APP_PATH_CAP];
+    snap_rect target_frame;
+    uint32_t launched_pid;
+    uint64_t matched_ms;
+    snap_window_ref *matched_ref;
+} snap_launch_slot;
+
+typedef struct snap_restore_session {
+    bool active;
+    char workspace_name[SNAP_MAX_NAME_BYTES];
+    uint64_t start_ms;
+    int moved_ok;
+    int launched_ok;
+    int skipped_count;
+    int failed_count;
+    int slot_count;
+    snap_launch_slot slots[SNAP_MAX_GROUP_WINDOWS];
+    uint64_t known_ids[256];
+    int known_count;
+} snap_restore_session;
 
 struct snap_agent {
     HWND hwnd;
@@ -67,6 +103,8 @@ struct snap_agent {
     snap_window_ref *pending_snap_win;
     snap_rect pending_snap_target;
     snap_rect pending_snap_pre_frame;
+
+    snap_restore_session restore;
 
     uint64_t last_sample_ms;
     bool tick_timer_on;
@@ -442,6 +480,464 @@ static void sync_hotkeys(snap_agent *ag) {
     }
 }
 
+/* ---- Workspaces: Save, Restore & Auto-Launch ---- */
+
+static int find_group_index(const snap_agent *ag, const char *group_id) {
+    if (!ag || !group_id || !group_id[0]) return -1;
+    for (int i = 0; i < ag->snapshot.groups.count; i++) {
+        if (strcmp(ag->snapshot.groups.items[i].id, group_id) == 0) return i;
+    }
+    return -1;
+}
+
+static void default_workspace_name(const snap_agent *ag, char *out, size_t cap) {
+    for (int n = 1; n <= 99; n++) {
+        char cand[SNAP_MAX_NAME_BYTES];
+        snprintf(cand, sizeof cand, "%s %d", wada_tr("Workspace"), n);
+        bool used = false;
+        for (int i = 0; i < ag->snapshot.groups.count; i++) {
+            if (strcmp(ag->snapshot.groups.items[i].name, cand) == 0) {
+                used = true;
+                break;
+            }
+        }
+        if (!used) {
+            snprintf(out, cap, "%s", cand);
+            return;
+        }
+    }
+    snprintf(out, cap, "%s", wada_tr("Workspace"));
+}
+
+static const char *default_new_window_args(const char *bundle_id) {
+    if (!bundle_id || !bundle_id[0]) return "";
+    if (_stricmp(bundle_id, "chrome.exe") == 0 ||
+        _stricmp(bundle_id, "msedge.exe") == 0 ||
+        _stricmp(bundle_id, "brave.exe") == 0 ||
+        _stricmp(bundle_id, "vivaldi.exe") == 0 ||
+        _stricmp(bundle_id, "opera.exe") == 0 ||
+        _stricmp(bundle_id, "code.exe") == 0 ||
+        _stricmp(bundle_id, "cursor.exe") == 0) {
+        return "--new-window";
+    }
+    if (_stricmp(bundle_id, "firefox.exe") == 0) {
+        return "-new-window";
+    }
+    return "";
+}
+
+static bool known_ids_contains(const snap_restore_session *rs, uint64_t id) {
+    for (int i = 0; i < rs->known_count; i++) {
+        if (rs->known_ids[i] == id) return true;
+    }
+    return false;
+}
+
+static void known_ids_add(snap_restore_session *rs, uint64_t id) {
+    if (id != 0 && rs->known_count < 256 && !known_ids_contains(rs, id)) {
+        rs->known_ids[rs->known_count++] = id;
+    }
+}
+
+static void format_restore_summary(const snap_restore_session *rs, char *out, size_t cap) {
+    int total_ok = rs->moved_ok + rs->launched_ok;
+    if (rs->launched_ok > 0 && rs->failed_count == 0 && rs->skipped_count == 0) {
+        wada_trf(out, cap, "Restored \"%s\": %d windows (%d launched).",
+                 rs->workspace_name, total_ok, rs->launched_ok);
+    } else if (rs->failed_count == 0 && rs->skipped_count == 0) {
+        wada_trf(out, cap, "Restored \"%s\": %d windows.",
+                 rs->workspace_name, total_ok);
+    } else {
+        wada_trf(out, cap, "Restored \"%s\": %d windows (%d launched, %d unavailable).",
+                 rs->workspace_name, total_ok, rs->launched_ok,
+                 rs->failed_count + rs->skipped_count);
+    }
+}
+
+static void release_restore_session(snap_restore_session *rs) {
+    for (int i = 0; i < rs->slot_count; i++) {
+        if (rs->slots[i].matched_ref) {
+            snap_window_release(rs->slots[i].matched_ref);
+            rs->slots[i].matched_ref = NULL;
+        }
+    }
+    memset(rs, 0, sizeof *rs);
+}
+
+static void workspace_restore_tick(snap_agent *ag) {
+    if (!ag || !ag->restore.active) return;
+
+    uint64_t now = snap_monotonic_ms();
+    ag->display_count = snap_displays_query(ag->displays);
+    snap_inventory *inv = (snap_inventory *)calloc(1, sizeof *inv);
+    if (!inv) return;
+    snap_inventory_capture(ag->snapshot.group_salt, ag->displays, ag->display_count, inv);
+
+    for (int i = 0; i < ag->restore.slot_count; i++) {
+        snap_launch_slot *sl = &ag->restore.slots[i];
+        if (sl->state == SNAP_SLOT_SETTLING && sl->matched_ref) {
+            if (now >= sl->matched_ms && (now - sl->matched_ms) >= 350u) {
+                snap_rect cur;
+                if (snap_window_read_frame(sl->matched_ref, &cur)) {
+                    if (fabs(cur.x - sl->target_frame.x) > 12.0 ||
+                        fabs(cur.y - sl->target_frame.y) > 12.0 ||
+                        fabs(cur.w - sl->target_frame.w) > 12.0 ||
+                        fabs(cur.h - sl->target_frame.h) > 12.0) {
+                        snap_rect settled;
+                        snap_window_apply_frame(sl->matched_ref, sl->target_frame, &settled);
+                    }
+                }
+                snap_window_release(sl->matched_ref);
+                sl->matched_ref = NULL;
+                sl->state = SNAP_SLOT_DONE;
+            }
+        }
+    }
+
+    for (int i = 0; i < ag->restore.slot_count; i++) {
+        snap_launch_slot *sl = &ag->restore.slots[i];
+        if (sl->state != SNAP_SLOT_PENDING) continue;
+
+        int match_j = -1;
+        if (sl->launched_pid != 0) {
+            for (int j = 0; j < inv->count; j++) {
+                if (known_ids_contains(&ag->restore, inv->windows[j].live_id)) continue;
+                if (snap_window_pid(inv->refs[j]) == sl->launched_pid) {
+                    match_j = j;
+                    break;
+                }
+            }
+        }
+        if (match_j < 0) {
+            for (int j = 0; j < inv->count; j++) {
+                if (known_ids_contains(&ag->restore, inv->windows[j].live_id)) continue;
+                bool same_bid = (_stricmp(inv->windows[j].bundle_id, sl->bundle_id) == 0);
+                bool same_path = (sl->app_path[0] && inv->windows[j].app_path[0] &&
+                                  _stricmp(inv->windows[j].app_path, sl->app_path) == 0);
+                if (same_bid || same_path) {
+                    match_j = j;
+                    break;
+                }
+            }
+        }
+
+        if (match_j >= 0) {
+            known_ids_add(&ag->restore, inv->windows[match_j].live_id);
+            snap_rect settled;
+            snap_apply_result res = snap_window_apply_frame(inv->refs[match_j], sl->target_frame, &settled);
+            if (res == SNAP_APPLY_OK || res == SNAP_APPLY_CLAMPED) {
+                sl->matched_ref = snap_window_retain(inv->refs[match_j]);
+                sl->matched_ms = now;
+                sl->state = SNAP_SLOT_SETTLING;
+                ag->restore.launched_ok++;
+            } else {
+                sl->state = SNAP_SLOT_FAILED;
+                ag->restore.failed_count++;
+            }
+        }
+    }
+
+    snap_inventory_free(inv);
+    free(inv);
+
+    bool pending_left = false;
+    for (int i = 0; i < ag->restore.slot_count; i++) {
+        if (ag->restore.slots[i].state == SNAP_SLOT_PENDING ||
+            ag->restore.slots[i].state == SNAP_SLOT_SETTLING) {
+            pending_left = true;
+            break;
+        }
+    }
+
+    bool timed_out = (now >= ag->restore.start_ms && (now - ag->restore.start_ms) >= 12000u);
+    if (!pending_left || timed_out) {
+        if (timed_out) {
+            for (int i = 0; i < ag->restore.slot_count; i++) {
+                if (ag->restore.slots[i].state == SNAP_SLOT_PENDING) {
+                    ag->restore.failed_count++;
+                }
+            }
+        }
+        char msg[256];
+        format_restore_summary(&ag->restore, msg, sizeof msg);
+        KillTimer(ag->hwnd, TIMER_WORKSPACE_RESTORE);
+        release_restore_session(&ag->restore);
+        agent_show_toast(ag, msg);
+    }
+}
+
+bool snap_agent_is_restoring_workspace(const snap_agent *ag) {
+    return ag && ag->restore.active;
+}
+
+void snap_agent_cancel_workspace_restore(snap_agent *ag) {
+    if (!ag) return;
+    if (ag->hwnd) KillTimer(ag->hwnd, TIMER_WORKSPACE_RESTORE);
+    if (ag->restore.active) {
+        release_restore_session(&ag->restore);
+        snap_settings_reload(ag->settings);
+    }
+}
+
+bool snap_agent_capture_workspace(snap_agent *ag, const char *name, char *out_id, size_t out_id_cap, wada_err *err) {
+    if (!ag) return false;
+    if (ag->snapshot.groups.count >= SNAP_MAX_GROUPS) {
+        wada_err_set(err, WADA_ERR_STATE, "Maximum number of workspaces reached.");
+        agent_show_toast(ag, wada_err_msg(err));
+        return false;
+    }
+
+    ag->display_count = snap_displays_query(ag->displays);
+    snap_inventory *inv = (snap_inventory *)calloc(1, sizeof *inv);
+    snap_group *grp = (snap_group *)calloc(1, sizeof *grp);
+    if (!inv || !grp) {
+        free(inv);
+        free(grp);
+        return false;
+    }
+
+    snap_inventory_capture(ag->snapshot.group_salt, ag->displays, ag->display_count, inv);
+
+    char raw_id[48];
+    wada_id_make(raw_id, sizeof raw_id);
+    char id[SNAP_MAX_ID_BYTES];
+    snprintf(id, sizeof id, "ws.%s", raw_id);
+
+    char wname[SNAP_MAX_NAME_BYTES];
+    if (name && name[0]) {
+        snprintf(wname, sizeof wname, "%s", name);
+    } else {
+        default_workspace_name(ag, wname, sizeof wname);
+    }
+
+    int captured = snap_group_capture(id, wname, inv->windows, inv->count,
+                                      ag->displays, ag->display_count, grp, NULL);
+    snap_inventory_free(inv);
+    free(inv);
+
+    if (captured <= 0) {
+        free(grp);
+        wada_err_set(err, WADA_ERR_STATE, "%s", wada_tr("No open windows to save."));
+        agent_show_toast(ag, wada_err_msg(err));
+        return false;
+    }
+
+    if (ag->storage && snap_storage_save_group(ag->storage, grp, err) != WADA_OK) {
+        free(grp);
+        return false;
+    }
+
+    ag->snapshot.groups.items[ag->snapshot.groups.count++] = *grp;
+    if (out_id && out_id_cap > 0) snprintf(out_id, out_id_cap, "%s", grp->id);
+
+    char msg[256];
+    wada_trf(msg, sizeof msg, "Saved workspace \"%s\" (%d windows).", grp->name, grp->window_count);
+    free(grp);
+    agent_show_toast(ag, msg);
+    return true;
+}
+
+bool snap_agent_update_workspace_from_live(snap_agent *ag, const char *group_id, wada_err *err) {
+    if (!ag || !group_id) return false;
+    int idx = find_group_index(ag, group_id);
+    if (idx < 0) {
+        wada_err_set(err, WADA_ERR_NOT_FOUND, "Workspace not found.");
+        return false;
+    }
+
+    ag->display_count = snap_displays_query(ag->displays);
+    snap_inventory *inv = (snap_inventory *)calloc(1, sizeof *inv);
+    snap_group *grp = (snap_group *)calloc(1, sizeof *grp);
+    if (!inv || !grp) {
+        free(inv);
+        free(grp);
+        return false;
+    }
+
+    snap_inventory_capture(ag->snapshot.group_salt, ag->displays, ag->display_count, inv);
+    const snap_group *old_grp = &ag->snapshot.groups.items[idx];
+    int captured = snap_group_capture(old_grp->id, old_grp->name, inv->windows, inv->count,
+                                      ag->displays, ag->display_count, grp, NULL);
+    snap_inventory_free(inv);
+    free(inv);
+
+    if (captured <= 0) {
+        free(grp);
+        wada_err_set(err, WADA_ERR_STATE, "%s", wada_tr("No open windows to save."));
+        agent_show_toast(ag, wada_err_msg(err));
+        return false;
+    }
+
+    /* Preserve per-app launch flags/args when an entry uniquely matches the previous snapshot. */
+    for (int i = 0; i < grp->window_count; i++) {
+        snap_group_entry *ne = &grp->windows[i];
+        int match_old = -1, matches = 0;
+        for (int o = 0; o < old_grp->window_count; o++) {
+            const snap_group_entry *oe = &old_grp->windows[o];
+            if (_stricmp(oe->bundle_id, ne->bundle_id) == 0 &&
+                _stricmp(oe->app_path, ne->app_path) == 0) {
+                match_old = o;
+                matches++;
+            }
+        }
+        if (matches == 1 && match_old >= 0) {
+            ne->launch_if_missing = old_grp->windows[match_old].launch_if_missing;
+            snprintf(ne->launch_args, sizeof ne->launch_args, "%s", old_grp->windows[match_old].launch_args);
+        }
+    }
+
+    if (ag->storage && snap_storage_save_group(ag->storage, grp, err) != WADA_OK) {
+        free(grp);
+        return false;
+    }
+
+    ag->snapshot.groups.items[idx] = *grp;
+    char msg[256];
+    wada_trf(msg, sizeof msg, "Updated workspace \"%s\" (%d windows).", grp->name, grp->window_count);
+    free(grp);
+    agent_show_toast(ag, msg);
+    return true;
+}
+
+bool snap_agent_save_workspace(snap_agent *ag, const snap_group *group, wada_err *err) {
+    if (!ag || !group || !group->id[0] || !group->name[0]) {
+        wada_err_set(err, WADA_ERR_INVALID, "Invalid workspace.");
+        return false;
+    }
+    if (ag->storage && snap_storage_save_group(ag->storage, group, err) != WADA_OK) {
+        return false;
+    }
+    int idx = find_group_index(ag, group->id);
+    if (idx >= 0) {
+        ag->snapshot.groups.items[idx] = *group;
+    } else if (ag->snapshot.groups.count < SNAP_MAX_GROUPS) {
+        ag->snapshot.groups.items[ag->snapshot.groups.count++] = *group;
+    }
+    snap_settings_reload(ag->settings);
+    return true;
+}
+
+bool snap_agent_delete_workspace(snap_agent *ag, const char *group_id, wada_err *err) {
+    if (!ag || !group_id) return false;
+    int idx = find_group_index(ag, group_id);
+    if (idx < 0) return false;
+
+    if (ag->storage && snap_storage_delete_group(ag->storage, group_id, err) != WADA_OK) {
+        return false;
+    }
+    for (int i = idx; i + 1 < ag->snapshot.groups.count; i++) {
+        ag->snapshot.groups.items[i] = ag->snapshot.groups.items[i + 1];
+    }
+    ag->snapshot.groups.count--;
+    memset(&ag->snapshot.groups.items[ag->snapshot.groups.count], 0, sizeof ag->snapshot.groups.items[0]);
+    snap_settings_reload(ag->settings);
+    return true;
+}
+
+bool snap_agent_restore_workspace(snap_agent *ag, const char *group_id) {
+    if (!ag || !group_id) return false;
+    int idx = find_group_index(ag, group_id);
+    if (idx < 0) return false;
+
+    snap_agent_cancel_workspace_restore(ag);
+
+    const snap_group *grp = &ag->snapshot.groups.items[idx];
+    ag->display_count = snap_displays_query(ag->displays);
+
+    snap_inventory *inv = (snap_inventory *)calloc(1, sizeof *inv);
+    snap_restore_plan *plan = (snap_restore_plan *)calloc(1, sizeof *plan);
+    if (!inv || !plan) {
+        free(inv);
+        free(plan);
+        return false;
+    }
+
+    snap_inventory_capture(ag->snapshot.group_salt, ag->displays, ag->display_count, inv);
+    snap_group_plan_restore(grp, inv->windows, inv->count, ag->displays, ag->display_count, plan);
+
+    snprintf(ag->restore.workspace_name, sizeof ag->restore.workspace_name, "%s", grp->name);
+    for (int j = 0; j < inv->count; j++) {
+        known_ids_add(&ag->restore, inv->windows[j].live_id);
+    }
+
+    for (int i = 0; i < plan->count; i++) {
+        const snap_restore_item *it = &plan->items[i];
+        if (it->kind == SNAP_RESTORE_MOVE) {
+            const snap_window_ref *ref = snap_inventory_find_ref(inv, it->live_id);
+            snap_rect settled;
+            if (ref && snap_window_apply_frame(ref, it->target_frame, &settled) != SNAP_APPLY_FAILED) {
+                ag->restore.moved_ok++;
+            } else {
+                ag->restore.failed_count++;
+            }
+        } else if (it->kind == SNAP_RESTORE_SKIPPED_MISSING ||
+                   it->kind == SNAP_RESTORE_SKIPPED_AMBIGUOUS) {
+            ag->restore.skipped_count++;
+        }
+    }
+
+    for (int i = 0; i < plan->count; i++) {
+        const snap_restore_item *it = &plan->items[i];
+        if (it->kind != SNAP_RESTORE_LAUNCH) continue;
+        const snap_group_entry *e = &grp->windows[it->entry_index];
+
+        bool already_running = false;
+        for (int j = 0; j < inv->count; j++) {
+            if (_stricmp(inv->windows[j].bundle_id, e->bundle_id) == 0) {
+                already_running = true;
+                break;
+            }
+        }
+        if (!already_running) {
+            for (int k = 0; k < ag->restore.slot_count; k++) {
+                if (_stricmp(ag->restore.slots[k].bundle_id, e->bundle_id) == 0) {
+                    already_running = true;
+                    break;
+                }
+            }
+        }
+
+        const char *args = e->launch_args[0] ? e->launch_args
+                         : (already_running ? default_new_window_args(e->bundle_id) : "");
+
+        uint32_t pid = 0;
+        if (snap_window_launch_app(e->app_path, args, &pid) &&
+            ag->restore.slot_count < SNAP_MAX_GROUP_WINDOWS) {
+            snap_launch_slot *sl = &ag->restore.slots[ag->restore.slot_count++];
+            memset(sl, 0, sizeof *sl);
+            sl->state = SNAP_SLOT_PENDING;
+            snprintf(sl->bundle_id, sizeof sl->bundle_id, "%s", e->bundle_id);
+            snprintf(sl->app_path, sizeof sl->app_path, "%s", e->app_path);
+            sl->target_frame = it->target_frame;
+            sl->launched_pid = pid;
+        } else {
+            ag->restore.failed_count++;
+        }
+    }
+
+    snap_inventory_free(inv);
+    free(inv);
+    free(plan);
+
+    if (ag->restore.slot_count == 0) {
+        char msg[256];
+        format_restore_summary(&ag->restore, msg, sizeof msg);
+        release_restore_session(&ag->restore);
+        agent_show_toast(ag, msg);
+        return true;
+    }
+
+    ag->restore.active = true;
+    ag->restore.start_ms = snap_monotonic_ms();
+    SetTimer(ag->hwnd, TIMER_WORKSPACE_RESTORE, 250, NULL);
+
+    char msg[256];
+    wada_trf(msg, sizeof msg, "Restoring \"%s\" (launching %d apps)…",
+             ag->restore.workspace_name, ag->restore.slot_count);
+    agent_show_toast(ag, msg);
+    return true;
+}
+
 /* ---- Tray Context Menu ---- */
 
 static void show_tray_menu(snap_agent *ag) {
@@ -449,6 +945,27 @@ static void show_tray_menu(snap_agent *ag) {
     if (!menu) return;
 
     WCHAR buf[128];
+
+    HMENU ws_menu = CreatePopupMenu();
+    if (ws_menu) {
+        for (int i = 0; i < ag->snapshot.groups.count && i < SNAP_MAX_GROUPS; i++) {
+            utf8_to_wide(ag->snapshot.groups.items[i].name, buf, 128);
+            AppendMenuW(ws_menu, MF_STRING, (UINT_PTR)(IDM_WS_RESTORE_BASE + i), buf);
+        }
+        if (ag->snapshot.groups.count > 0) {
+            AppendMenuW(ws_menu, MF_SEPARATOR, 0, NULL);
+        }
+        utf8_to_wide(wada_tr("Save Current Windows…"), buf, 128);
+        AppendMenuW(ws_menu, MF_STRING, IDM_WS_SAVE, buf);
+
+        utf8_to_wide(wada_tr("Manage Workspaces…"), buf, 128);
+        AppendMenuW(ws_menu, MF_STRING, IDM_WS_MANAGE, buf);
+
+        utf8_to_wide(wada_tr("Workspaces"), buf, 128);
+        AppendMenuW(menu, MF_POPUP, (UINT_PTR)ws_menu, buf);
+        AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    }
+
     utf8_to_wide(wada_tr("Undo Last Snap"), buf, 128);
     AppendMenuW(menu, MF_STRING | (ag->has_undo ? MF_ENABLED : MF_GRAYED), IDM_UNDO, buf);
 
@@ -471,11 +988,28 @@ static void show_tray_menu(snap_agent *ag) {
     DestroyMenu(menu);
     PostMessageW(ag->hwnd, WM_NULL, 0, 0);
 
+    if (cmd >= IDM_WS_RESTORE_BASE &&
+        cmd < (UINT)(IDM_WS_RESTORE_BASE + ag->snapshot.groups.count)) {
+        snap_agent_restore_workspace(ag, ag->snapshot.groups.items[cmd - IDM_WS_RESTORE_BASE].id);
+        return;
+    }
+
     switch (cmd) {
-        case IDM_UNDO:     snap_agent_undo_last_snap(ag); break;
-        case IDM_PAUSE:    snap_agent_set_paused(ag, !ag->snapshot.prefs.paused); break;
-        case IDM_SETTINGS: snap_agent_open_settings(ag, SNAP_SETTINGS_TAB_SNAPPING); break;
-        case IDM_QUIT:     PostQuitMessage(0); break;
+        case IDM_WS_SAVE: {
+            char new_id[SNAP_MAX_ID_BYTES] = {0};
+            wada_err err;
+            wada_err_clear(&err);
+            if (snap_agent_capture_workspace(ag, NULL, new_id, sizeof new_id, &err)) {
+                snap_settings_select_workspace(ag->settings, new_id);
+                snap_agent_open_settings(ag, SNAP_SETTINGS_TAB_WORKSPACES);
+            }
+            break;
+        }
+        case IDM_WS_MANAGE: snap_agent_open_settings(ag, SNAP_SETTINGS_TAB_WORKSPACES); break;
+        case IDM_UNDO:      snap_agent_undo_last_snap(ag); break;
+        case IDM_PAUSE:     snap_agent_set_paused(ag, !ag->snapshot.prefs.paused); break;
+        case IDM_SETTINGS:  snap_agent_open_settings(ag, SNAP_SETTINGS_TAB_SNAPPING); break;
+        case IDM_QUIT:      PostQuitMessage(0); break;
         default: break;
     }
 }
@@ -571,6 +1105,10 @@ static LRESULT CALLBACK agent_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                         agent_show_toast(ag, wada_tr("Window arrangement failed and could not be fully restored."));
                     }
                 }
+                return 0;
+            }
+            if (wp == TIMER_WORKSPACE_RESTORE) {
+                workspace_restore_tick(ag);
                 return 0;
             }
             break;
@@ -868,6 +1406,7 @@ int snap_agent_run(void) {
     }
 
     cancel_active_drag(ag);
+    snap_agent_cancel_workspace_restore(ag);
     if (ag->pending_snap_win) snap_window_release(ag->pending_snap_win);
     if (ag->undo_window) snap_window_release(ag->undo_window);
     if (ag->hotkeys) snap_hotkeys_destroy(ag->hotkeys);

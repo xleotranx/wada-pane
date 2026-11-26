@@ -4,6 +4,7 @@
 #include <windows.h>
 #include <dwmapi.h>
 #include <psapi.h>
+#include <shellapi.h>
 #include <shellscalingapi.h>
 
 #include "snap_windows.h"
@@ -127,6 +128,13 @@ void snap_window_release(snap_window_ref *ref) {
 
 uint64_t snap_window_id(const snap_window_ref *ref) {
     return ref ? ref->id : 0;
+}
+
+uint32_t snap_window_pid(const snap_window_ref *ref) {
+    if (!ref || !ref->hwnd || !IsWindow(ref->hwnd)) return 0;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(ref->hwnd, &pid);
+    return (uint32_t)pid;
 }
 
 HWND snap_window_hwnd(const snap_window_ref *ref) {
@@ -328,21 +336,234 @@ typedef struct inv_enum_ctx {
     snap_inventory *inv;
 } inv_enum_ctx;
 
-static void query_process_name(HWND hwnd, char *out, size_t cap) {
+typedef LONG (WINAPI *GetApplicationUserModelIdFn)(HANDLE, UINT32 *, PWSTR);
+
+static bool query_process_aumid(HANDLE proc, WCHAR *out_aumid, UINT32 cap) {
+    static GetApplicationUserModelIdFn pGetAumid = NULL;
+    static bool resolved = false;
+    if (!resolved) {
+        resolved = true;
+        HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+        if (k32) {
+            pGetAumid = (GetApplicationUserModelIdFn)(void *)GetProcAddress(k32, "GetApplicationUserModelId");
+        }
+    }
+    if (!pGetAumid || !proc || !out_aumid || cap == 0) return false;
+    UINT32 len = cap;
+    return pGetAumid(proc, &len, out_aumid) == ERROR_SUCCESS && out_aumid[0] != L'\0';
+}
+
+typedef struct uwp_child_ctx {
+    DWORD host_pid;
+    DWORD child_pid;
+} uwp_child_ctx;
+
+static BOOL CALLBACK enum_uwp_child_cb(HWND child, LPARAM data) {
+    uwp_child_ctx *ctx = (uwp_child_ctx *)data;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(child, &pid);
+    if (pid != 0 && pid != ctx->host_pid) {
+        ctx->child_pid = pid;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static void trim_utf8(char *s) {
+    if (!s || !s[0]) return;
+    size_t len = strlen(s);
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) {
+        s[--len] = '\0';
+    }
+    size_t start = 0;
+    while (s[start] == ' ' || s[start] == '\t') start++;
+    if (start > 0) memmove(s, s + start, len - start + 1);
+}
+
+static void query_exe_friendly_name(const WCHAR *exe_path, char *out, size_t cap) {
+    if (!out || cap == 0) return;
     out[0] = '\0';
+    if (!exe_path || !exe_path[0]) return;
+
+    DWORD dummy = 0;
+    DWORD sz = GetFileVersionInfoSizeW(exe_path, &dummy);
+    if (sz == 0) return;
+
+    void *buf = malloc(sz);
+    if (!buf) return;
+    if (GetFileVersionInfoW(exe_path, 0, sz, buf)) {
+        struct lang_cp { WORD lang; WORD cp; } *trans = NULL;
+        UINT trans_len = 0;
+        WORD langs[3][2] = { { 0x0409, 0x04B0 }, { 0x0409, 0x04E4 }, { 0x0000, 0x04B0 } };
+        int tries = 0;
+        if (VerQueryValueW(buf, L"\\VarFileInfo\\Translation", (LPVOID *)&trans, &trans_len) &&
+            trans && trans_len >= sizeof(*trans)) {
+            langs[0][0] = trans[0].lang;
+            langs[0][1] = trans[0].cp;
+            tries = 3;
+        } else {
+            tries = 3;
+        }
+
+        static const WCHAR *const k_keys[2] = { L"FileDescription", L"ProductName" };
+        for (int k = 0; k < 2 && !out[0]; k++) {
+            for (int t = 0; t < tries && !out[0]; t++) {
+                WCHAR sub[96];
+                _snwprintf(sub, 96, L"\\StringFileInfo\\%04x%04x\\%ls",
+                           langs[t][0], langs[t][1], k_keys[k]);
+                LPWSTR val = NULL;
+                UINT vlen = 0;
+                if (VerQueryValueW(buf, sub, (LPVOID *)&val, &vlen) && val && vlen > 0 && val[0]) {
+                    WideCharToMultiByte(CP_UTF8, 0, val, -1, out, (int)cap, NULL, NULL);
+                    trim_utf8(out);
+                }
+            }
+        }
+    }
+    free(buf);
+}
+
+static void strip_exe_suffix(char *s) {
+    size_t len = strlen(s);
+    if (len > 4 && _stricmp(s + len - 4, ".exe") == 0) {
+        s[len - 4] = '\0';
+    }
+}
+
+static void query_window_app_info(HWND hwnd,
+                                  char *bundle_id, size_t bid_cap,
+                                  char *app_path, size_t path_cap,
+                                  char *app_name, size_t name_cap) {
+    if (bundle_id && bid_cap) bundle_id[0] = '\0';
+    if (app_path && path_cap) app_path[0] = '\0';
+    if (app_name && name_cap) app_name[0] = '\0';
+
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     if (!pid) return;
+
     HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!proc) return;
-    WCHAR path[MAX_PATH] = {0};
-    DWORD len = MAX_PATH;
-    if (QueryFullProcessImageNameW(proc, 0, path, &len)) {
-        const WCHAR *base = wcsrchr(path, L'\\');
-        const WCHAR *name = base ? base + 1 : path;
-        WideCharToMultiByte(CP_UTF8, 0, name, -1, out, (int)cap, NULL, NULL);
+
+    WCHAR path_w[MAX_PATH * 2] = {0};
+    DWORD len = (DWORD)(sizeof(path_w) / sizeof(path_w[0]));
+    if (!QueryFullProcessImageNameW(proc, 0, path_w, &len)) {
+        CloseHandle(proc);
+        return;
+    }
+
+    const WCHAR *base = wcsrchr(path_w, L'\\');
+    const WCHAR *exe_name = base ? base + 1 : path_w;
+
+    if (_wcsicmp(exe_name, L"ApplicationFrameHost.exe") == 0) {
+        uwp_child_ctx uctx = { pid, 0 };
+        EnumChildWindows(hwnd, enum_uwp_child_cb, (LPARAM)&uctx);
+        if (uctx.child_pid != 0) {
+            HANDLE cproc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, uctx.child_pid);
+            if (cproc) {
+                WCHAR aumid[256] = {0};
+                WCHAR cpath[MAX_PATH * 2] = {0};
+                DWORD clen = (DWORD)(sizeof(cpath) / sizeof(cpath[0]));
+                bool has_cpath = QueryFullProcessImageNameW(cproc, 0, cpath, &clen) != 0;
+
+                if (query_process_aumid(cproc, aumid, 256)) {
+                    if (bundle_id && bid_cap) {
+                        WideCharToMultiByte(CP_UTF8, 0, aumid, -1, bundle_id, (int)bid_cap, NULL, NULL);
+                    }
+                    if (app_path && path_cap) {
+                        WCHAR shell_uri[300];
+                        _snwprintf(shell_uri, 300, L"shell:AppsFolder\\%ls", aumid);
+                        WideCharToMultiByte(CP_UTF8, 0, shell_uri, -1, app_path, (int)path_cap, NULL, NULL);
+                    }
+                    if (has_cpath && app_name && name_cap) {
+                        query_exe_friendly_name(cpath, app_name, name_cap);
+                    }
+                    if (app_name && name_cap && !app_name[0]) {
+                        WCHAR title_w[128] = {0};
+                        if (GetWindowTextW(hwnd, title_w, 128) > 0) {
+                            WideCharToMultiByte(CP_UTF8, 0, title_w, -1, app_name, (int)name_cap, NULL, NULL);
+                            trim_utf8(app_name);
+                        }
+                    }
+                    CloseHandle(cproc);
+                    CloseHandle(proc);
+                    return;
+                }
+                if (has_cpath) {
+                    wcscpy_s(path_w, sizeof(path_w) / sizeof(path_w[0]), cpath);
+                    base = wcsrchr(path_w, L'\\');
+                    exe_name = base ? base + 1 : path_w;
+                }
+                CloseHandle(cproc);
+            }
+        }
+    }
+
+    if (bundle_id && bid_cap) {
+        WideCharToMultiByte(CP_UTF8, 0, exe_name, -1, bundle_id, (int)bid_cap, NULL, NULL);
+    }
+    if (app_path && path_cap) {
+        WideCharToMultiByte(CP_UTF8, 0, path_w, -1, app_path, (int)path_cap, NULL, NULL);
+    }
+    if (app_name && name_cap) {
+        query_exe_friendly_name(path_w, app_name, name_cap);
+        if (!app_name[0] && bundle_id && bundle_id[0]) {
+            snprintf(app_name, name_cap, "%s", bundle_id);
+            strip_exe_suffix(app_name);
+        }
     }
     CloseHandle(proc);
+}
+
+static bool starts_with_ci(const char *s, const char *prefix) {
+    size_t n = strlen(prefix);
+    return _strnicmp(s, prefix, n) == 0;
+}
+
+bool snap_window_launch_app(const char *app_path, const char *launch_args, uint32_t *out_pid) {
+    if (out_pid) *out_pid = 0;
+    if (!app_path || !app_path[0]) return false;
+
+    WCHAR wpath[1024] = {0};
+    if (MultiByteToWideChar(CP_UTF8, 0, app_path, -1, wpath, 1024) <= 0) return false;
+
+    WCHAR wargs[512] = {0};
+    if (launch_args && launch_args[0]) {
+        MultiByteToWideChar(CP_UTF8, 0, launch_args, -1, wargs, 512);
+    }
+
+    bool is_uri = starts_with_ci(app_path, "shell:") ||
+                  starts_with_ci(app_path, "http://") ||
+                  starts_with_ci(app_path, "https://") ||
+                  starts_with_ci(app_path, "ms-");
+
+    WCHAR wdir[1024] = {0};
+    if (!is_uri) {
+        DWORD attrs = GetFileAttributesW(wpath);
+        if (attrs == INVALID_FILE_ATTRIBUTES) return false;
+        wcscpy_s(wdir, 1024, wpath);
+        WCHAR *sep = wcsrchr(wdir, L'\\');
+        if (!sep) sep = wcsrchr(wdir, L'/');
+        if (sep) *sep = L'\0';
+        else wdir[0] = L'\0';
+    }
+
+    SHELLEXECUTEINFOW sei;
+    memset(&sei, 0, sizeof sei);
+    sei.cbSize = sizeof sei;
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    sei.lpVerb = L"open";
+    sei.lpFile = wpath;
+    sei.lpParameters = wargs[0] ? wargs : NULL;
+    sei.lpDirectory = wdir[0] ? wdir : NULL;
+    sei.nShow = SW_SHOWNORMAL;
+
+    if (!ShellExecuteExW(&sei)) return false;
+    if (sei.hProcess) {
+        if (out_pid) *out_pid = (uint32_t)GetProcessId(sei.hProcess);
+        CloseHandle(sei.hProcess);
+    }
+    return true;
 }
 
 static BOOL CALLBACK enum_inv_cb(HWND hwnd, LPARAM data) {
@@ -362,8 +583,14 @@ static BOOL CALLBACK enum_inv_cb(HWND hwnd, LPARAM data) {
     if (!ref) return TRUE;
 
     lw->live_id = ref->id;
-    query_process_name(hwnd, lw->bundle_id, sizeof lw->bundle_id);
+    query_window_app_info(hwnd, lw->bundle_id, sizeof lw->bundle_id,
+                          lw->app_path, sizeof lw->app_path,
+                          lw->app_name, sizeof lw->app_name);
     if (!lw->bundle_id[0]) snprintf(lw->bundle_id, sizeof lw->bundle_id, "win32.app");
+    if (!lw->app_name[0]) {
+        snprintf(lw->app_name, sizeof lw->app_name, "%s", lw->bundle_id);
+        strip_exe_suffix(lw->app_name);
+    }
     snprintf(lw->role, sizeof lw->role, "Win32Window");
 
     WCHAR title_w[256] = {0};

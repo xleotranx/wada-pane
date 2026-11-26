@@ -661,7 +661,11 @@ static void encode_group_json(strbuf *b, const snap_group *g) {
         sb_printf(b, ",\"norm_frame\":{\"x\":%.6g,\"y\":%.6g,\"w\":%.6g,\"h\":%.6g}",
                   e->norm_frame.x, e->norm_frame.y, e->norm_frame.w, e->norm_frame.h);
         sb_puts(b, ",\"display_descriptor\":"); sb_json_str(b, e->display_descriptor);
-        sb_printf(b, ",\"display_id\":%u}", e->display_id);
+        sb_printf(b, ",\"display_id\":%u", e->display_id);
+        sb_puts(b, ",\"app_name\":"); sb_json_str(b, e->app_name);
+        sb_puts(b, ",\"app_path\":"); sb_json_str(b, e->app_path);
+        sb_puts(b, ",\"launch_args\":"); sb_json_str(b, e->launch_args);
+        sb_printf(b, ",\"launch_if_missing\":%s}", e->launch_if_missing ? "true" : "false");
     }
     sb_puts(b, "]}");
 }
@@ -695,6 +699,7 @@ static wada_status decode_group_jval(const jval *obj, snap_group *out,
         const jval *wd = wins->items[i];
         if (!wd || wd->type != J_OBJ) continue;
         snap_group_entry *e = &out->windows[i];
+        e->launch_if_missing = true;
         const jval *f;
         if ((f = jobj_get(wd, "bundle_id")) && f->type == J_STR) snprintf(e->bundle_id, sizeof e->bundle_id, "%s", f->sval);
         if ((f = jobj_get(wd, "role")) && f->type == J_STR) snprintf(e->role, sizeof e->role, "%s", f->sval);
@@ -702,6 +707,10 @@ static wada_status decode_group_jval(const jval *obj, snap_group *out,
         if ((f = jobj_get(wd, "title_hash")) && f->type == J_STR) snprintf(e->title_hash, sizeof e->title_hash, "%s", f->sval);
         if ((f = jobj_get(wd, "display_descriptor")) && f->type == J_STR) snprintf(e->display_descriptor, sizeof e->display_descriptor, "%s", f->sval);
         if ((f = jobj_get(wd, "display_id")) && f->type == J_NUM) e->display_id = (uint32_t)f->nval;
+        if ((f = jobj_get(wd, "app_name")) && f->type == J_STR) snprintf(e->app_name, sizeof e->app_name, "%s", f->sval);
+        if ((f = jobj_get(wd, "app_path")) && f->type == J_STR) snprintf(e->app_path, sizeof e->app_path, "%s", f->sval);
+        if ((f = jobj_get(wd, "launch_args")) && f->type == J_STR) snprintf(e->launch_args, sizeof e->launch_args, "%s", f->sval);
+        if ((f = jobj_get(wd, "launch_if_missing")) && f->type == J_BOOL) e->launch_if_missing = f->bval;
         const jval *nf = jobj_get(wd, "norm_frame");
         if (nf && nf->type == J_OBJ) {
             if ((f = jobj_get(nf, "x")) && f->type == J_NUM) e->norm_frame.x = f->nval;

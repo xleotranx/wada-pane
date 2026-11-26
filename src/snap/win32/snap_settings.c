@@ -52,6 +52,17 @@ struct snap_settings {
 
     bool want_add_popover;
     char error_banner[192];
+
+    /* Workspaces */
+    char ws_selected_id[SNAP_MAX_ID_BYTES];
+    char ws_rename_buf[SNAP_MAX_NAME_BYTES];
+    char ws_rename_for_id[SNAP_MAX_ID_BYTES];
+    int ws_selected_entry;
+    int ws_hover_entry;
+    char ws_args_buf[SNAP_LAUNCH_ARGS_CAP];
+    char ws_args_for_id[SNAP_MAX_ID_BYTES];
+    int ws_args_for_idx;
+    bool ws_args_dirty;
 };
 
 static bool cui_rect_contains_pt(cui_rect r, cui_vec2 p) {
@@ -766,6 +777,382 @@ static void compose_general(cui_ctx *ui, snap_settings *s, const snap_storage_sn
     if (do_import) snap_agent_import_config_interactive(s->agent);
 }
 
+/* ---- Workspaces Tab ---- */
+
+static int find_ws_idx(const snap_storage_snapshot *snap, const char *id) {
+    if (!snap || !id || !id[0]) return -1;
+    for (int i = 0; i < snap->groups.count; i++) {
+        if (strcmp(snap->groups.items[i].id, id) == 0) return i;
+    }
+    return -1;
+}
+
+static void sync_ws_buffers(snap_settings *s, const snap_group *grp) {
+    if (!grp) return;
+    if (strcmp(s->ws_rename_for_id, grp->id) != 0) {
+        snprintf(s->ws_rename_for_id, sizeof s->ws_rename_for_id, "%s", grp->id);
+        snprintf(s->ws_rename_buf, sizeof s->ws_rename_buf, "%s", grp->name);
+        s->ws_selected_entry = 0;
+        s->ws_hover_entry = -1;
+        s->ws_args_for_id[0] = '\0';
+        s->ws_args_for_idx = -1;
+        s->ws_args_dirty = false;
+    }
+    if (s->ws_selected_entry < 0 || s->ws_selected_entry >= grp->window_count) {
+        s->ws_selected_entry = 0;
+    }
+    if (grp->window_count > 0 &&
+        (strcmp(s->ws_args_for_id, grp->id) != 0 || s->ws_args_for_idx != s->ws_selected_entry)) {
+        snprintf(s->ws_args_for_id, sizeof s->ws_args_for_id, "%s", grp->id);
+        s->ws_args_for_idx = s->ws_selected_entry;
+        snprintf(s->ws_args_buf, sizeof s->ws_args_buf, "%s",
+                 grp->windows[s->ws_selected_entry].launch_args);
+        s->ws_args_dirty = false;
+    }
+}
+
+static void commit_ws_args(snap_settings *s, const snap_group *grp, int entry_idx) {
+    if (!s || !grp || entry_idx < 0 || entry_idx >= grp->window_count) return;
+    snap_group *edited = (snap_group *)calloc(1, sizeof *edited);
+    if (!edited) return;
+    *edited = *grp;
+    snprintf(edited->windows[entry_idx].launch_args,
+             sizeof edited->windows[entry_idx].launch_args, "%s", s->ws_args_buf);
+    wada_err err;
+    wada_err_clear(&err);
+    snap_agent_save_workspace(s->agent, edited, &err);
+    free(edited);
+    s->ws_args_dirty = false;
+}
+
+static void compose_workspaces(cui_ctx *ui, snap_settings *s, const snap_storage_snapshot *snap) {
+    int sel_idx = find_ws_idx(snap, s->ws_selected_id);
+    if (sel_idx < 0 && snap->groups.count > 0) {
+        snprintf(s->ws_selected_id, sizeof s->ws_selected_id, "%s", snap->groups.items[0].id);
+        sel_idx = 0;
+    }
+    const snap_group *sel_grp = (sel_idx >= 0) ? &snap->groups.items[sel_idx] : NULL;
+    if (sel_grp) sync_ws_buffers(s, sel_grp);
+
+    bool request_capture = false;
+    char pending_select[SNAP_MAX_ID_BYTES] = {0};
+    char pending_restore[SNAP_MAX_ID_BYTES] = {0};
+    bool pending_cancel_restore = false;
+    char pending_update[SNAP_MAX_ID_BYTES] = {0};
+    char pending_delete[SNAP_MAX_ID_BYTES] = {0};
+    bool name_committed = false;
+    int toggle_entry_idx = -1;
+    bool toggle_entry_val = false;
+    int remove_entry_idx = -1;
+    int select_entry_idx = -1;
+    bool commit_args_now = false;
+    bool restoring = snap_agent_is_restoring_workspace(s->agent);
+
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .gap = 12) {
+        cui_text(ui, wada_tr("Save your open apps and window positions, then restore and launch them anytime."),
+                 .size = 12, .color = CUI_COLOR_TEXT_MUTED);
+
+        cui_row(ui, .width = CUI_FILL, .height = CUI_FILL, .gap = 16) {
+            /* Left pane: Saved workspaces list */
+            cui_column(ui, .width = CUI_PX(236), .height = CUI_FILL, .gap = 8) {
+                cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8) {
+                    cui_label(ui, wada_tr("Saved workspaces"));
+                    cui_spacer(ui);
+                    if (cui_icon_button_ex(ui, CUI_ICON_PLUS,
+                        &(cui_button_opts){.variant = CUI_BUTTON_SECONDARY, .size = CUI_SIZE_SM,
+                                           .tooltip = wada_tr("Save current windows")})) {
+                        request_capture = true;
+                    }
+                }
+
+                if (snap->groups.count == 0) {
+                    cui_box(ui, .width = CUI_FILL, .height = CUI_FILL, .radius = 12.0f,
+                            .border = 1.0f, .border_color = CUI_COLOR_BORDER_SUBTLE) {
+                        if (cui_empty_state_ex(ui, wada_tr("No workspaces yet"), &(cui_empty_opts){
+                                .icon = CUI_ICON_LAYERS,
+                                .description = wada_tr("Arrange your apps, then capture them to restore later."),
+                                .action = wada_tr("Save current windows")})) {
+                            request_capture = true;
+                        }
+                    }
+                } else {
+                    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .scroll_y = true, .gap = 6) {
+                        for (int i = 0; i < snap->groups.count; i++) {
+                            const snap_group *g = &snap->groups.items[i];
+                            bool selected = (i == sel_idx);
+                            cui_push_id_int(ui, i);
+                            if (cui_card_begin(ui, &(cui_card_opts){
+                                    .width = CUI_FILL, .pad = 8, .gap = 8,
+                                    .dir = CUI_ROW, .align = CUI_ALIGN_CENTER,
+                                    .hoverable = true, .selected = selected})) {
+                                snprintf(pending_select, sizeof pending_select, "%s", g->id);
+                            }
+                            snap_workspace_thumb_data td = { g, snap->prefs.light_theme };
+                            char cid[64];
+                            snprintf(cid, sizeof cid, "ws_thumb_%s", g->id);
+                            cui_canvas(ui, cid, CUI_PX(38), CUI_PX(24),
+                                       snap_paint_workspace_thumb, &td, sizeof td);
+                            cui_column(ui, .width = CUI_FILL, .gap = 1) {
+                                cui_text(ui, g->name, .font = CUI_FONT_MEDIUM, .size = 13,
+                                         .nowrap = true, .width = CUI_FILL,
+                                         .color = selected ? CUI_COLOR_ACCENT : CUI_COLOR_FOREGROUND);
+                                char cnt_buf[32];
+                                snprintf(cnt_buf, sizeof cnt_buf, "%d %s", g->window_count,
+                                         g->window_count == 1 ? wada_tr("App") : wada_tr("Apps"));
+                                cui_text(ui, cnt_buf, .size = 11, .color = CUI_COLOR_TEXT_MUTED);
+                            }
+                            if (cui_icon_button_ex(ui, CUI_ICON_PLAY,
+                                &(cui_button_opts){.variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM,
+                                                   .tooltip = wada_tr("Restore")})) {
+                                snprintf(pending_restore, sizeof pending_restore, "%s", g->id);
+                            }
+                            cui_card_end(ui);
+                            cui_pop_id(ui);
+                        }
+                    }
+                }
+            }
+
+            /* Right pane: Selected workspace editor */
+            cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .gap = 10) {
+                if (!sel_grp) {
+                    cui_spacer(ui);
+                    cui_text(ui, wada_tr("Arrange your apps, then capture them to restore later."),
+                             .size = 13, .color = CUI_COLOR_TEXT_MUTED);
+                    cui_spacer(ui);
+                } else {
+                    cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8) {
+                        if (cui_inline_edit_ex(ui, "ws_name", s->ws_rename_buf, sizeof s->ws_rename_buf,
+                                               &(cui_inline_edit_opts){.font = CUI_FONT_MEDIUM, .size = 20.0f,
+                                                                       .placeholder = wada_tr("Workspace Name")})) {
+                            name_committed = true;
+                        }
+                        cui_spacer(ui);
+                        if (restoring) {
+                            if (cui_button(ui, wada_tr("Cancel"), .variant = CUI_BUTTON_SECONDARY,
+                                           .size = CUI_SIZE_SM)) {
+                                pending_cancel_restore = true;
+                            }
+                        } else {
+                            if (cui_button(ui, wada_tr("Restore"), .icon = CUI_ICON_PLAY,
+                                           .variant = CUI_BUTTON_PRIMARY, .size = CUI_SIZE_SM)) {
+                                snprintf(pending_restore, sizeof pending_restore, "%s", sel_grp->id);
+                            }
+                        }
+                        if (cui_icon_button_ex(ui, CUI_ICON_REFRESH_CW,
+                            &(cui_button_opts){.variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM,
+                                               .tooltip = wada_tr("Update from current windows")})) {
+                            snprintf(pending_update, sizeof pending_update, "%s", sel_grp->id);
+                        }
+                        if (cui_icon_button_ex(ui, CUI_ICON_TRASH_2,
+                            &(cui_button_opts){.variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM,
+                                               .tooltip = wada_tr("Delete")})) {
+                            snprintf(pending_delete, sizeof pending_delete, "%s", sel_grp->id);
+                        }
+                    }
+
+                    if (s->error_banner[0]) {
+                        cui_text(ui, s->error_banner, .size = 12, .color = CUI_COLOR_DANGER);
+                    }
+
+                    snap_workspace_preview_data pd = {
+                        sel_grp, s->ws_selected_entry, s->ws_hover_entry, snap->prefs.light_theme
+                    };
+                    cui_canvas_result cres = cui_canvas(ui, "ws_preview_canvas", CUI_FILL, CUI_PX(172),
+                                                        snap_paint_workspace_preview, &pd, sizeof pd);
+                    if (cres.hovered) {
+                        s->ws_hover_entry = snap_workspace_hit_test(cres.rect, sel_grp, cres.mouse.x, cres.mouse.y);
+                        if (s->ws_hover_entry >= 0) snap_cui_set_cursor_override(IDC_HAND);
+                    } else {
+                        s->ws_hover_entry = -1;
+                    }
+                    if (cres.clicked) {
+                        int hit = snap_workspace_hit_test(cres.rect, sel_grp, cres.mouse.x, cres.mouse.y);
+                        if (hit >= 0) select_entry_idx = hit;
+                    }
+
+                    cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8) {
+                        cui_label(ui, wada_tr("Apps"));
+                        char count_str[24];
+                        snprintf(count_str, sizeof count_str, "%d", sel_grp->window_count);
+                        cui_badge(ui, count_str, .size = CUI_SIZE_SM);
+                    }
+
+                    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .scroll_y = true, .gap = 6) {
+                        for (int i = 0; i < sel_grp->window_count; i++) {
+                            const snap_group_entry *e = &sel_grp->windows[i];
+                            bool esel = (i == s->ws_selected_entry);
+                            cui_push_id_int(ui, 1000 + i);
+                            if (cui_card_begin(ui, &(cui_card_opts){
+                                    .width = CUI_FILL, .pad = 10, .gap = 8,
+                                    .dir = CUI_COLUMN, .hoverable = true, .selected = esel})) {
+                                select_entry_idx = i;
+                            }
+                            cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8) {
+                                char num[8];
+                                snprintf(num, sizeof num, "%d", i + 1);
+                                cui_badge(ui, num, .size = CUI_SIZE_SM,
+                                          .tone = esel ? CUI_TONE_ACCENT : CUI_TONE_NEUTRAL);
+
+                                const char *title = e->app_name[0] ? e->app_name : e->bundle_id;
+                                cui_text(ui, title, .font = CUI_FONT_MEDIUM, .size = 13,
+                                         .nowrap = true, .width = CUI_FILL);
+
+                                bool launch_val = e->launch_if_missing;
+                                cui_push_id(ui, "ws_launch_sw");
+                                if (cui_switch(ui, wada_tr("Auto-launch"), &launch_val,
+                                               .disabled = (e->app_path[0] == '\0'))) {
+                                    toggle_entry_idx = i;
+                                    toggle_entry_val = launch_val;
+                                }
+                                cui_pop_id(ui);
+
+                                if (sel_grp->window_count > 1) {
+                                    if (cui_icon_button_ex(ui, CUI_ICON_X,
+                                        &(cui_button_opts){.variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM,
+                                                           .tooltip = wada_tr("Remove app")})) {
+                                        remove_entry_idx = i;
+                                    }
+                                }
+                            }
+
+                            if (esel) {
+                                cui_text(ui, e->app_path[0] ? e->app_path : wada_tr("Path unavailable (rearrange only)"),
+                                         .size = 11, .nowrap = true, .width = CUI_FILL,
+                                         .color = CUI_COLOR_TEXT_MUTED);
+                                if (e->app_path[0]) {
+                                    int ev = cui_input_ex(ui, "ws_launch_args", s->ws_args_buf, sizeof s->ws_args_buf,
+                                                          &(cui_input_opts){.placeholder = wada_tr("Launch arguments or URL"),
+                                                                            .size = CUI_SIZE_SM, .width = CUI_FILL});
+                                    if (ev & CUI_CHANGED) s->ws_args_dirty = true;
+                                    if ((ev & (CUI_SUBMITTED | CUI_BLURRED)) && s->ws_args_dirty) {
+                                        commit_args_now = true;
+                                    }
+                                }
+                            }
+                            cui_card_end(ui);
+                            cui_pop_id(ui);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (sel_grp && commit_args_now) {
+        commit_ws_args(s, sel_grp, s->ws_selected_entry);
+    }
+    if (sel_grp && s->ws_args_dirty && (pending_restore[0] || pending_select[0] || select_entry_idx >= 0)) {
+        commit_ws_args(s, sel_grp, s->ws_selected_entry);
+        sel_idx = find_ws_idx(snap, s->ws_selected_id);
+        sel_grp = (sel_idx >= 0) ? &snap->groups.items[sel_idx] : NULL;
+    }
+
+    if (request_capture) {
+        char new_id[SNAP_MAX_ID_BYTES] = {0};
+        wada_err err;
+        wada_err_clear(&err);
+        if (snap_agent_capture_workspace(s->agent, NULL, new_id, sizeof new_id, &err)) {
+            snprintf(s->ws_selected_id, sizeof s->ws_selected_id, "%s", new_id);
+            s->ws_rename_for_id[0] = '\0';
+            s->error_banner[0] = '\0';
+        } else if (err.msg[0]) {
+            snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_err_msg(&err));
+        }
+        return;
+    }
+
+    if (pending_cancel_restore) {
+        snap_agent_cancel_workspace_restore(s->agent);
+        return;
+    }
+
+    if (pending_restore[0]) {
+        snap_agent_restore_workspace(s->agent, pending_restore);
+        return;
+    }
+
+    if (pending_update[0]) {
+        wada_err err;
+        wada_err_clear(&err);
+        if (!snap_agent_update_workspace_from_live(s->agent, pending_update, &err)) {
+            snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_err_msg(&err));
+        } else {
+            s->error_banner[0] = '\0';
+        }
+        return;
+    }
+
+    if (pending_delete[0]) {
+        wada_err err;
+        wada_err_clear(&err);
+        if (snap_agent_delete_workspace(s->agent, pending_delete, &err)) {
+            s->ws_selected_id[0] = '\0';
+            s->ws_rename_for_id[0] = '\0';
+            s->error_banner[0] = '\0';
+        } else {
+            snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_err_msg(&err));
+        }
+        return;
+    }
+
+    if (sel_grp && name_committed && s->ws_rename_buf[0]) {
+        snap_group *edited = (snap_group *)calloc(1, sizeof *edited);
+        if (edited) {
+            *edited = *sel_grp;
+            snprintf(edited->name, sizeof edited->name, "%s", s->ws_rename_buf);
+            wada_err err;
+            wada_err_clear(&err);
+            if (!snap_agent_save_workspace(s->agent, edited, &err)) {
+                snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_err_msg(&err));
+            } else {
+                s->error_banner[0] = '\0';
+            }
+            free(edited);
+        }
+        return;
+    }
+
+    if (sel_grp && toggle_entry_idx >= 0 && toggle_entry_idx < sel_grp->window_count) {
+        snap_group *edited = (snap_group *)calloc(1, sizeof *edited);
+        if (edited) {
+            *edited = *sel_grp;
+            edited->windows[toggle_entry_idx].launch_if_missing = toggle_entry_val;
+            wada_err err;
+            wada_err_clear(&err);
+            snap_agent_save_workspace(s->agent, edited, &err);
+            free(edited);
+        }
+        return;
+    }
+
+    if (sel_grp && remove_entry_idx >= 0 && remove_entry_idx < sel_grp->window_count) {
+        snap_group *edited = (snap_group *)calloc(1, sizeof *edited);
+        if (edited) {
+            *edited = *sel_grp;
+            if (snap_group_remove_entry(edited, remove_entry_idx)) {
+                wada_err err;
+                wada_err_clear(&err);
+                snap_agent_save_workspace(s->agent, edited, &err);
+                if (s->ws_selected_entry >= edited->window_count) {
+                    s->ws_selected_entry = edited->window_count > 0 ? edited->window_count - 1 : 0;
+                }
+                s->ws_args_for_idx = -1;
+            }
+            free(edited);
+        }
+        return;
+    }
+
+    if (pending_select[0]) {
+        snprintf(s->ws_selected_id, sizeof s->ws_selected_id, "%s", pending_select);
+        s->error_banner[0] = '\0';
+    }
+    if (select_entry_idx >= 0) {
+        s->ws_selected_entry = select_entry_idx;
+    }
+}
+
 static void settings_compose(cui_ctx *ui, void *user) {
     snap_settings *s = (snap_settings *)user;
     if (!s || !s->agent) return;
@@ -773,15 +1160,17 @@ static void settings_compose(cui_ctx *ui, void *user) {
     if (!snap) return;
 
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 20, .gap = 14) {
-        const char *tabs[2] = {wada_tr("Snapping"), wada_tr("General")};
-        const char *icons[2] = {CUI_ICON_LAYOUT_DASHBOARD, CUI_ICON_SETTINGS};
-        if (cui_segmented_ex(ui, "snap_nav", tabs, 2, &s->active_tab,
+        const char *tabs[3] = {wada_tr("Snapping"), wada_tr("Workspaces"), wada_tr("General")};
+        const char *icons[3] = {CUI_ICON_LAYOUT_DASHBOARD, CUI_ICON_LAYERS, CUI_ICON_SETTINGS};
+        if (cui_segmented_ex(ui, "snap_nav", tabs, 3, &s->active_tab,
                              &(cui_segmented_opts){.size = CUI_SIZE_SM, .icons = icons})) {
             s->error_banner[0] = '\0';
         }
 
         if (s->active_tab == SNAP_SETTINGS_TAB_GENERAL) {
             compose_general(ui, s, snap);
+        } else if (s->active_tab == SNAP_SETTINGS_TAB_WORKSPACES) {
+            compose_workspaces(ui, s, snap);
         } else {
             compose_snapping(ui, s, snap);
         }
@@ -799,6 +1188,8 @@ snap_settings *snap_settings_create(snap_agent *agent) {
     s->agent = agent;
     s->row_press = -1;
     s->hover_delete = -1;
+    s->ws_hover_entry = -1;
+    s->ws_args_for_idx = -1;
     return s;
 }
 
@@ -825,6 +1216,15 @@ void snap_settings_show(snap_settings *s, int tab_index) {
         snap_cui_window_set_light_theme(s->win, light);
     }
     if (s->win) snap_cui_window_show(s->win);
+}
+
+void snap_settings_select_workspace(snap_settings *s, const char *group_id) {
+    if (!s || !group_id) return;
+    snprintf(s->ws_selected_id, sizeof s->ws_selected_id, "%s", group_id);
+    s->ws_rename_for_id[0] = '\0';
+    s->ws_selected_entry = 0;
+    s->ws_args_for_idx = -1;
+    if (s->win) snap_cui_window_request_redraw(s->win);
 }
 
 void snap_settings_reload(snap_settings *s) {

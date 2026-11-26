@@ -3,6 +3,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 static inline cui_color snap_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     cui_color c = {r, g, b, a};
@@ -216,4 +217,212 @@ cui_rect snap_zone_resize_rect(float cw, float ch, const snap_zone *z) {
     float zw = z->w * cw - 4.0f, zh = z->h * ch - 4.0f;
     float size = fminf(18.0f, fminf(zw, zh) * 0.45f);
     return (cui_rect){zx + zw - size, zy + zh - size, size, size};
+}
+
+/* ---- Workspace Thumbnails & Multi-Display Preview ---- */
+
+static int collect_workspace_displays(const snap_group *group, uint32_t out_ids[4],
+                                      char out_desc[4][96]) {
+    int count = 0;
+    if (!group) return 0;
+    for (int i = 0; i < group->window_count; i++) {
+        const snap_group_entry *e = &group->windows[i];
+        bool found = false;
+        for (int d = 0; d < count; d++) {
+            if (out_ids[d] == e->display_id &&
+                strcmp(out_desc[d], e->display_descriptor) == 0) {
+                found = true;
+                break;
+            }
+        }
+        if (!found && count < 4) {
+            out_ids[count] = e->display_id;
+            snprintf(out_desc[count], 96, "%s", e->display_descriptor);
+            count++;
+        }
+    }
+    if (count == 0) {
+        out_ids[0] = 0;
+        out_desc[0][0] = '\0';
+        count = 1;
+    }
+    return count;
+}
+
+static int find_workspace_display_slot(const snap_group_entry *e,
+                                       const uint32_t ids[4],
+                                       const char desc[4][96],
+                                       int dcount) {
+    for (int d = 0; d < dcount; d++) {
+        if (ids[d] == e->display_id && strcmp(desc[d], e->display_descriptor) == 0) {
+            return d;
+        }
+    }
+    return 0;
+}
+
+static void compute_workspace_screens(cui_rect canvas, int dcount, cui_rect out_screens[4]) {
+    if (dcount < 1) dcount = 1;
+    if (dcount > 4) dcount = 4;
+
+    float pad = 12.0f;
+    float gap = (dcount > 1) ? 10.0f : 0.0f;
+    float aw = canvas.w - pad * 2.0f - gap * (float)(dcount - 1);
+    float ah = canvas.h - pad * 2.0f;
+    if (aw < 40.0f) aw = 40.0f;
+    if (ah < 25.0f) ah = 25.0f;
+
+    const float aspect = 1.6f;
+    float sw = aw / (float)dcount;
+    float sh = sw / aspect;
+    if (sh > ah) {
+        sh = ah;
+        sw = sh * aspect;
+    }
+
+    float total_w = sw * (float)dcount + gap * (float)(dcount - 1);
+    float start_x = canvas.x + (canvas.w - total_w) * 0.5f;
+    float start_y = canvas.y + (canvas.h - sh) * 0.5f;
+    for (int d = 0; d < dcount; d++) {
+        out_screens[d] = (cui_rect){start_x + (float)d * (sw + gap), start_y, sw, sh};
+    }
+}
+
+static cui_rect entry_rect_in_screen(cui_rect sc, const snap_group_entry *e) {
+    float x = (float)e->norm_frame.x;
+    float y = (float)e->norm_frame.y;
+    float w = (float)e->norm_frame.w;
+    float h = (float)e->norm_frame.h;
+    if (x < 0.0f) x = 0.0f;
+    if (y < 0.0f) y = 0.0f;
+    if (x + w > 1.0f) w = 1.0f - x;
+    if (y + h > 1.0f) h = 1.0f - y;
+    if (w < 0.04f) w = 0.04f;
+    if (h < 0.04f) h = 0.04f;
+    return (cui_rect){
+        sc.x + x * sc.w + 1.5f,
+        sc.y + y * sc.h + 1.5f,
+        fmaxf(6.0f, w * sc.w - 3.0f),
+        fmaxf(6.0f, h * sc.h - 3.0f)
+    };
+}
+
+void snap_paint_workspace_thumb(cui_ctx *ui, cui_rect r, void *user) {
+    const snap_workspace_thumb_data *d = (const snap_workspace_thumb_data *)user;
+    if (!d || !d->group) return;
+    bool light = d->light_theme;
+    cui_color bg = light ? snap_rgba(240, 243, 248, 255) : snap_rgba(34, 37, 45, 255);
+    cui_color border = light ? snap_rgba(205, 212, 224, 255) : snap_rgba(60, 66, 78, 255);
+    cui_draw_rect_border(ui, r, snap_corners(5.0f), bg, border, 1.0f);
+
+    uint32_t ids[4];
+    char desc[4][96];
+    collect_workspace_displays(d->group, ids, desc);
+
+    float pad = 3.0f;
+    float ix = r.x + pad;
+    float iy = r.y + pad;
+    float iw = r.w - pad * 2.0f;
+    float ih = r.h - pad * 2.0f;
+
+    cui_color zfill = light ? snap_rgba(38, 118, 242, 65) : snap_rgba(82, 158, 255, 75);
+    cui_color zstroke = light ? snap_rgba(32, 110, 240, 190) : snap_rgba(110, 180, 255, 200);
+
+    for (int i = 0; i < d->group->window_count; i++) {
+        const snap_group_entry *e = &d->group->windows[i];
+        if (e->display_id != ids[0] || strcmp(e->display_descriptor, desc[0]) != 0) continue;
+        cui_rect wr = {
+            ix + (float)e->norm_frame.x * iw + 0.5f,
+            iy + (float)e->norm_frame.y * ih + 0.5f,
+            (float)e->norm_frame.w * iw - 1.0f,
+            (float)e->norm_frame.h * ih - 1.0f
+        };
+        if (wr.w > 1.5f && wr.h > 1.5f) {
+            cui_draw_rect_border(ui, wr, snap_corners(2.0f), zfill, zstroke, 0.75f);
+        }
+    }
+}
+
+int snap_workspace_hit_test(cui_rect canvas, const snap_group *group, float mx, float my) {
+    if (!group || group->window_count <= 0) return -1;
+    uint32_t ids[4];
+    char desc[4][96];
+    int dcount = collect_workspace_displays(group, ids, desc);
+    cui_rect screens[4];
+    compute_workspace_screens(canvas, dcount, screens);
+
+    for (int i = group->window_count - 1; i >= 0; i--) {
+        const snap_group_entry *e = &group->windows[i];
+        int di = find_workspace_display_slot(e, ids, desc, dcount);
+        cui_rect wr = entry_rect_in_screen(screens[di], e);
+        if (mx >= wr.x && mx < wr.x + wr.w && my >= wr.y && my < wr.y + wr.h) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void snap_paint_workspace_preview(cui_ctx *ui, cui_rect r, void *user) {
+    const snap_workspace_preview_data *d = (const snap_workspace_preview_data *)user;
+    if (!d || !d->group) return;
+
+    bool light = d->light_theme;
+    cui_color bg = light ? snap_rgba(244, 246, 250, 255) : snap_rgba(22, 24, 30, 255);
+    cui_color border = light ? snap_rgba(214, 220, 230, 255) : snap_rgba(50, 55, 66, 255);
+    cui_draw_rect_border(ui, r, snap_corners(12.0f), bg, border, 1.0f);
+
+    uint32_t ids[4];
+    char desc[4][96];
+    int dcount = collect_workspace_displays(d->group, ids, desc);
+    cui_rect screens[4];
+    compute_workspace_screens(r, dcount, screens);
+
+    cui_color screenFill = light ? snap_rgba(255, 255, 255, 255) : snap_rgba(17, 19, 24, 255);
+    cui_color screenEdge = light ? snap_rgba(219, 224, 233, 255) : snap_rgba(52, 57, 68, 255);
+
+    for (int s = 0; s < dcount; s++) {
+        cui_draw_rect_border(ui, screens[s], snap_corners(8.0f), screenFill, screenEdge, 1.0f);
+        if (dcount > 1) {
+            char dlabel[32];
+            int len = snprintf(dlabel, sizeof dlabel, wada_tr("Display %d"), s + 1);
+            cui_color dc = light ? snap_rgba(148, 163, 184, 255) : snap_rgba(100, 116, 139, 255);
+            cui_draw_text(ui, CUI_FONT_BODY, 10.0f,
+                          (cui_vec2){screens[s].x + 7.0f, screens[s].y + screens[s].h - 16.0f},
+                          dc, dlabel, len);
+        }
+    }
+
+    for (int i = 0; i < d->group->window_count; i++) {
+        const snap_group_entry *e = &d->group->windows[i];
+        int di = find_workspace_display_slot(e, ids, desc, dcount);
+        cui_rect wr = entry_rect_in_screen(screens[di], e);
+        bool is_sel = (i == d->selected_entry);
+        bool is_hov = (i == d->hover_entry);
+
+        cui_color fill, stroke;
+        if (is_sel) {
+            fill = light ? snap_rgba(37, 117, 245, 58) : snap_rgba(72, 152, 255, 72);
+            stroke = light ? snap_rgba(29, 104, 236, 255) : snap_rgba(96, 174, 255, 255);
+        } else if (is_hov) {
+            fill = light ? snap_rgba(148, 163, 184, 72) : snap_rgba(100, 116, 139, 86);
+            stroke = light ? snap_rgba(100, 116, 139, 220) : snap_rgba(148, 163, 184, 200);
+        } else {
+            fill = light ? snap_rgba(186, 198, 214, 68) : snap_rgba(74, 84, 102, 82);
+            stroke = light ? snap_rgba(148, 163, 184, 200) : snap_rgba(116, 128, 148, 185);
+        }
+        cui_draw_rect_border(ui, wr, snap_corners(5.0f), fill, stroke, is_sel ? 2.0f : 1.0f);
+
+        if (wr.w > 24.0f && wr.h > 18.0f) {
+            const char *name = e->app_name[0] ? e->app_name : e->bundle_id;
+            char label[48];
+            int len = snprintf(label, sizeof label, "%d. %s", i + 1, name);
+            if (len > 18 && wr.w < 110.0f) {
+                snprintf(label, sizeof label, "%d. %.10s…", i + 1, name);
+                len = (int)strlen(label);
+            }
+            cui_color tc = is_sel ? stroke
+                         : (light ? snap_rgba(51, 65, 85, 255) : snap_rgba(226, 232, 240, 255));
+            cui_draw_text(ui, CUI_FONT_MEDIUM, 11.0f, (cui_vec2){wr.x + 6.0f, wr.y + 5.0f}, tc, label, len);
+        }
+    }
 }

@@ -247,6 +247,20 @@ static const snap_display *find_display_for_window(const snap_display *displays,
     return snap_display_at_point(displays, display_count, center);
 }
 
+static void derive_app_name(const char *bundle_id, char *out, size_t cap) {
+    copy_str(out, cap, bundle_id);
+    size_t len = strlen(out);
+    if (len > 4) {
+        const char *ext = out + len - 4;
+        if ((ext[0] == '.') &&
+            (ext[1] == 'e' || ext[1] == 'E') &&
+            (ext[2] == 'x' || ext[2] == 'X') &&
+            (ext[3] == 'e' || ext[3] == 'E')) {
+            out[len - 4] = '\0';
+        }
+    }
+}
+
 int snap_group_capture(const char *id,
                        const char *name,
                        const snap_live_window *live,
@@ -286,6 +300,14 @@ int snap_group_capture(const char *id,
         e->norm_frame = snap_rect_normalize(w->frame, disp->visible_frame);
         copy_str(e->display_descriptor, sizeof e->display_descriptor, disp->descriptor);
         e->display_id = disp->id;
+        if (w->app_name[0]) {
+            copy_str(e->app_name, sizeof e->app_name, w->app_name);
+        } else {
+            derive_app_name(w->bundle_id, e->app_name, sizeof e->app_name);
+        }
+        copy_str(e->app_path, sizeof e->app_path, w->app_path);
+        e->launch_args[0] = '\0';
+        e->launch_if_missing = true;
     }
 
     if (out_skipped) *out_skipped = skipped;
@@ -500,11 +522,39 @@ void snap_group_plan_restore(const snap_group *group,
         }
     }
 
+    /* Pass 4: auto-launch missing entries that have a launchable app_path and launch_if_missing enabled. */
+    for (int i = 0; i < group->window_count; i++) {
+        if (resolved[i] || out_plan->items[i].kind != SNAP_RESTORE_SKIPPED_MISSING) continue;
+        const snap_group_entry *e = &group->windows[i];
+        if (!e->launch_if_missing || !e->app_path[0]) continue;
+
+        bool fb = false;
+        const snap_display *disp = resolve_target_display(e, displays, display_count, &fb);
+        if (disp) {
+            out_plan->items[i].kind = SNAP_RESTORE_LAUNCH;
+            out_plan->items[i].target_display_id = disp->id;
+            out_plan->items[i].target_frame = snap_rect_denormalize_clamped(e->norm_frame, disp->visible_frame);
+            out_plan->items[i].fallback_to_primary = fb;
+            resolved[i] = true;
+        }
+    }
+
     for (int i = 0; i < out_plan->count; i++) {
         switch (out_plan->items[i].kind) {
             case SNAP_RESTORE_MOVE: out_plan->matched_count++; break;
+            case SNAP_RESTORE_LAUNCH: out_plan->launch_count++; break;
             case SNAP_RESTORE_SKIPPED_MISSING: out_plan->skipped_missing++; break;
             case SNAP_RESTORE_SKIPPED_AMBIGUOUS: out_plan->skipped_ambiguous++; break;
         }
     }
+}
+
+bool snap_group_remove_entry(snap_group *group, int index) {
+    if (!group || index < 0 || index >= group->window_count) return false;
+    for (int i = index; i + 1 < group->window_count; i++) {
+        group->windows[i] = group->windows[i + 1];
+    }
+    group->window_count--;
+    memset(&group->windows[group->window_count], 0, sizeof group->windows[0]);
+    return true;
 }

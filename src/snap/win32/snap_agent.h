@@ -37,4 +37,13 @@ void snap_agent_import_config_interactive(snap_agent *ag);
 void snap_agent_open_settings(snap_agent *ag, int tab_index);
 void snap_agent_settings_closed(snap_agent *ag);
 
+/* Workspaces (saved window layouts with apps & auto-launch) */
+bool snap_agent_capture_workspace(snap_agent *ag, const char *name, char *out_id, size_t out_id_cap, wada_err *err);
+bool snap_agent_update_workspace_from_live(snap_agent *ag, const char *group_id, wada_err *err);
+bool snap_agent_save_workspace(snap_agent *ag, const snap_group *group, wada_err *err);
+bool snap_agent_delete_workspace(snap_agent *ag, const char *group_id, wada_err *err);
+bool snap_agent_restore_workspace(snap_agent *ag, const char *group_id);
+bool snap_agent_is_restoring_workspace(const snap_agent *ag);
+void snap_agent_cancel_workspace_restore(snap_agent *ag);
+
 #endif /* SNAP_AGENT_H */

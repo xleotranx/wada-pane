@@ -17,6 +17,9 @@
 #define SNAP_ROLE_CAP               64
 #define SNAP_AX_ID_CAP              128
 #define SNAP_TITLE_HASH_CAP         65 /* 64 hex chars + NUL */
+#define SNAP_APP_NAME_CAP           128
+#define SNAP_APP_PATH_CAP           512
+#define SNAP_LAUNCH_ARGS_CAP        256
 
 typedef struct snap_group_entry {
     char bundle_id[SNAP_BUNDLE_ID_CAP];
@@ -26,6 +29,10 @@ typedef struct snap_group_entry {
     snap_rect norm_frame;               /* normalized [0,1] relative to display visible_frame */
     char display_descriptor[96];
     uint32_t display_id;
+    char app_name[SNAP_APP_NAME_CAP];
+    char app_path[SNAP_APP_PATH_CAP];
+    char launch_args[SNAP_LAUNCH_ARGS_CAP];
+    bool launch_if_missing;
 } snap_group_entry;
 
 typedef struct snap_group {
@@ -44,12 +51,15 @@ typedef struct snap_live_window {
     snap_rect frame;
     uint32_t display_id;
     bool eligible;
+    char app_name[SNAP_APP_NAME_CAP];
+    char app_path[SNAP_APP_PATH_CAP];
 } snap_live_window;
 
 typedef enum snap_restore_action_kind {
     SNAP_RESTORE_MOVE = 0,
     SNAP_RESTORE_SKIPPED_MISSING = 1,
-    SNAP_RESTORE_SKIPPED_AMBIGUOUS = 2
+    SNAP_RESTORE_SKIPPED_AMBIGUOUS = 2,
+    SNAP_RESTORE_LAUNCH = 3
 } snap_restore_action_kind;
 
 typedef struct snap_restore_item {
@@ -64,6 +74,7 @@ typedef struct snap_restore_item {
 typedef struct snap_restore_plan {
     int count;
     int matched_count;
+    int launch_count;
     int skipped_missing;
     int skipped_ambiguous;
     snap_restore_item items[SNAP_MAX_GROUP_WINDOWS];
@@ -114,6 +125,9 @@ void snap_group_plan_restore(const snap_group *group,
                              const snap_display *displays,
                              int display_count,
                              snap_restore_plan *out_plan);
+
+/* Removes entry at `index` and shifts remaining entries left. */
+bool snap_group_remove_entry(snap_group *group, int index);
 
 /* Salted SHA-256 hex digest helper (pure C99, no OpenSSL/CommonCrypto needed). */
 void snap_title_digest(const char *salt_hex, const char *title_utf8, char out_hex[SNAP_TITLE_HASH_CAP]);

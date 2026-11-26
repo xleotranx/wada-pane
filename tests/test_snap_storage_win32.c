@@ -86,6 +86,46 @@ int main(void) {
     assert(snap_layout_find(&reloaded->layouts, "custom.thirds") >= 0);
     assert(reloaded->tray.stack_count == 3);
 
+    /* 5. Workspace (group) save, reload, verify app_name/app_path/launch_args/launch_if_missing, delete */
+    snap_group *ws = (snap_group *)calloc(1, sizeof *ws);
+    assert(ws != NULL);
+    snprintf(ws->id, sizeof ws->id, "ws.dev");
+    snprintf(ws->name, sizeof ws->name, "Coding");
+    ws->window_count = 2;
+    snprintf(ws->windows[0].bundle_id, sizeof ws->windows[0].bundle_id, "Code.exe");
+    snprintf(ws->windows[0].role, sizeof ws->windows[0].role, "Win32Window");
+    snprintf(ws->windows[0].app_name, sizeof ws->windows[0].app_name, "Visual Studio Code");
+    snprintf(ws->windows[0].app_path, sizeof ws->windows[0].app_path, "C:\\Apps\\Code.exe");
+    snprintf(ws->windows[0].launch_args, sizeof ws->windows[0].launch_args, "--new-window");
+    ws->windows[0].launch_if_missing = true;
+    ws->windows[0].norm_frame = (snap_rect){0.0, 0.0, 0.5, 1.0};
+
+    snprintf(ws->windows[1].bundle_id, sizeof ws->windows[1].bundle_id, "chrome.exe");
+    snprintf(ws->windows[1].role, sizeof ws->windows[1].role, "Win32Window");
+    snprintf(ws->windows[1].app_name, sizeof ws->windows[1].app_name, "Google Chrome");
+    snprintf(ws->windows[1].app_path, sizeof ws->windows[1].app_path, "C:\\Apps\\chrome.exe");
+    ws->windows[1].launch_if_missing = false;
+    ws->windows[1].norm_frame = (snap_rect){0.5, 0.0, 0.5, 1.0};
+
+    assert(snap_storage_save_group(st, ws, &err) == WADA_OK);
+    free(ws);
+
+    memset(reloaded, 0, sizeof *reloaded);
+    assert(snap_storage_load_snapshot(st, reloaded, &err) == WADA_OK);
+    assert(reloaded->groups.count == 1);
+    assert(strcmp(reloaded->groups.items[0].name, "Coding") == 0);
+    assert(reloaded->groups.items[0].window_count == 2);
+    assert(strcmp(reloaded->groups.items[0].windows[0].app_name, "Visual Studio Code") == 0);
+    assert(strcmp(reloaded->groups.items[0].windows[0].app_path, "C:\\Apps\\Code.exe") == 0);
+    assert(strcmp(reloaded->groups.items[0].windows[0].launch_args, "--new-window") == 0);
+    assert(reloaded->groups.items[0].windows[0].launch_if_missing == true);
+    assert(reloaded->groups.items[0].windows[1].launch_if_missing == false);
+
+    assert(snap_storage_delete_group(st, "ws.dev", &err) == WADA_OK);
+    memset(reloaded, 0, sizeof *reloaded);
+    assert(snap_storage_load_snapshot(st, reloaded, &err) == WADA_OK);
+    assert(reloaded->groups.count == 0);
+
     free(reloaded);
     free(snap);
     snap_storage_close(st);

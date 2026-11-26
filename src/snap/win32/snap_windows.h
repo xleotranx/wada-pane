@@ -29,7 +29,11 @@ int snap_displays_query(snap_display out[SNAP_MAX_DISPLAYS]);
 snap_window_ref *snap_window_retain(const snap_window_ref *ref);
 void snap_window_release(snap_window_ref *ref);
 uint64_t snap_window_id(const snap_window_ref *ref);
+uint32_t snap_window_pid(const snap_window_ref *ref);
 HWND snap_window_hwnd(const snap_window_ref *ref);
+
+/* Launch an app (exe path or shell:AppsFolder\AUMID / URL) with optional args. */
+bool snap_window_launch_app(const char *app_path, const char *launch_args, uint32_t *out_pid);
 
 /* Window lookup & manipulation */
 snap_window_ref *snap_window_resolve_at_point(snap_point pt, snap_rect *out_frame, uint32_t *out_display_id);
