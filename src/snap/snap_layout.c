@@ -70,7 +70,11 @@ void snap_tray_config_init_defaults(snap_tray_config *cfg) {
     copy_str(cfg->stacks[1].layout_ids[0], SNAP_MAX_ID_BYTES, SNAP_BUILTIN_SPLIT_ID);
     cfg->visible_stacks = 4;
     cfg->vertical_fraction = 0.06;
+#ifdef _WIN32
+    cfg->gap_px = 0.0;
+#else
     cfg->gap_px = 8.0;
+#endif
     cfg->dwell_ms = 500;
 }
 

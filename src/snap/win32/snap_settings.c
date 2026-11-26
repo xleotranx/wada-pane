@@ -691,9 +691,24 @@ static void compose_general(cui_ctx *ui, snap_settings *s, const snap_storage_sn
     bool login_changed = false;
     bool hotkeys_on = snap->prefs.hotkeys_enabled;
     bool hotkeys_changed = false;
+    float gap_px = (float)snap->tray.gap_px;
+    bool gap_changed = false;
     bool do_export = false, do_import = false;
 
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .gap = 10, .scroll_y = true) {
+        cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 12) {
+            cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 12) {
+                cui_text(ui, wada_tr("Window Gap"));
+                cui_spacer(ui);
+                char gap_label[24];
+                snprintf(gap_label, sizeof gap_label, "%.0f px", gap_px);
+                cui_text(ui, gap_label, .size = 13, .color = CUI_COLOR_TEXT_MUTED);
+            }
+            if (cui_slider(ui, "##window_gap", &gap_px, 0.0f, 24.0f, .step = 1.0f, .width = CUI_FILL)) {
+                gap_changed = true;
+            }
+        }
+
         cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 12) {
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 12) {
                 cui_text(ui, wada_tr("Launch at Login"));
@@ -740,6 +755,11 @@ static void compose_general(cui_ctx *ui, snap_settings *s, const snap_storage_sn
         }
     }
 
+    if (gap_changed) {
+        snap_tray_config tray = snap->tray;
+        tray.gap_px = floor((double)gap_px + 0.5);
+        snap_agent_save_tray_config(s->agent, &tray, NULL);
+    }
     if (login_changed) snap_agent_set_login_enabled(s->agent, login_on);
     if (hotkeys_changed) snap_agent_set_hotkeys_enabled(s->agent, hotkeys_on);
     if (do_export) snap_agent_export_config_interactive(s->agent);

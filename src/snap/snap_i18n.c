@@ -35,6 +35,7 @@ static const wada_i18n_pair k_snap_strings[] = {
 
     /* General / Transfer */
     {"Language", "Ngôn ngữ"},
+    {"Window Gap", "Khoảng cách cửa sổ"},
     {"Launch at Login", "Khởi chạy khi đăng nhập"},
     {"Pending Approval", "Chờ phê duyệt"},
     {"Import Config…", "Nhập cấu hình…"},

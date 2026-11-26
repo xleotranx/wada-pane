@@ -257,6 +257,22 @@ bool snap_window_read_frame(const snap_window_ref *ref, snap_rect *out_frame) {
     return true;
 }
 
+static void compute_dwm_insets(HWND hwnd, int *pad_l, int *pad_t, int *pad_r, int *pad_b) {
+    *pad_l = *pad_t = *pad_r = *pad_b = 0;
+    RECT win_r, ext_r;
+    if (GetWindowRect(hwnd, &win_r) &&
+        SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &ext_r, sizeof ext_r))) {
+        int l = ext_r.left - win_r.left;
+        int t = ext_r.top - win_r.top;
+        int r = win_r.right - ext_r.right;
+        int b = win_r.bottom - ext_r.bottom;
+        if (l >= 0 && l <= 32) *pad_l = l;
+        if (t >= 0 && t <= 32) *pad_t = t;
+        if (r >= 0 && r <= 32) *pad_r = r;
+        if (b >= 0 && b <= 32) *pad_b = b;
+    }
+}
+
 snap_apply_result snap_window_apply_frame(const snap_window_ref *ref, snap_rect target, snap_rect *out_settled) {
     if (!ref || !ref->hwnd || !IsWindow(ref->hwnd)) return SNAP_APPLY_FAILED;
     if (target.w < 40.0 || target.h < 40.0) return SNAP_APPLY_FAILED;
@@ -266,31 +282,29 @@ snap_apply_result snap_window_apply_frame(const snap_window_ref *ref, snap_rect 
         ShowWindow(hwnd, SW_RESTORE);
     }
 
-    /* Compensate for invisible DWM drop-shadow borders around Windows 10/11 windows. */
-    RECT win_r, ext_r;
+    /* Pass 1: compensate for invisible DWM shadow borders and move synchronously. */
     int pad_l = 0, pad_t = 0, pad_r = 0, pad_b = 0;
-    if (GetWindowRect(hwnd, &win_r) &&
-        SUCCEEDED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &ext_r, sizeof ext_r))) {
-        pad_l = ext_r.left - win_r.left;
-        pad_t = ext_r.top - win_r.top;
-        pad_r = win_r.right - ext_r.right;
-        pad_b = win_r.bottom - ext_r.bottom;
-        if (pad_l < 0 || pad_l > 32) pad_l = 0;
-        if (pad_t < 0 || pad_t > 32) pad_t = 0;
-        if (pad_r < 0 || pad_r > 32) pad_r = 0;
-        if (pad_b < 0 || pad_b > 32) pad_b = 0;
-    }
+    compute_dwm_insets(hwnd, &pad_l, &pad_t, &pad_r, &pad_b);
 
     int x = (int)llround(target.x) - pad_l;
     int y = (int)llround(target.y) - pad_t;
     int w = (int)llround(target.w) + pad_l + pad_r;
     int h = (int)llround(target.h) + pad_t + pad_b;
 
-    BOOL ok = SetWindowPos(hwnd, NULL, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
-    if (!ok) {
-        ok = SetWindowPos(hwnd, NULL, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    if (!SetWindowPos(hwnd, NULL, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)) {
+        return SNAP_APPLY_FAILED;
     }
-    if (!ok) return SNAP_APPLY_FAILED;
+
+    /* Pass 2: if DPI or restored-state DWM borders changed after moving, correct once. */
+    int pad_l2 = 0, pad_t2 = 0, pad_r2 = 0, pad_b2 = 0;
+    compute_dwm_insets(hwnd, &pad_l2, &pad_t2, &pad_r2, &pad_b2);
+    if (pad_l2 != pad_l || pad_t2 != pad_t || pad_r2 != pad_r || pad_b2 != pad_b) {
+        int x2 = (int)llround(target.x) - pad_l2;
+        int y2 = (int)llround(target.y) - pad_t2;
+        int w2 = (int)llround(target.w) + pad_l2 + pad_r2;
+        int h2 = (int)llround(target.h) + pad_t2 + pad_b2;
+        SetWindowPos(hwnd, NULL, x2, y2, w2, h2, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
 
     RECT settled_r;
     if (!read_visual_rect(hwnd, &settled_r)) return SNAP_APPLY_OK;
