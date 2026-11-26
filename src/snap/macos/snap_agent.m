@@ -19,6 +19,19 @@
 #include <unistd.h>
 
 static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.activate";
+static void *kSnapAppearanceContext = &kSnapAppearanceContext;
+
+/* Appearance and language are the system's: no setting for either. */
+static bool snap_system_prefers_light(void) {
+    NSAppearanceName m = [NSApp.effectiveAppearance
+        bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    return ![m isEqualToString:NSAppearanceNameDarkAqua];
+}
+
+static void snap_system_lang(char *out, size_t cap) {
+    NSString *lang = NSLocale.preferredLanguages.firstObject ?: @"en";
+    snprintf(out, cap, "%s", [lang hasPrefix:@"vi"] ? "vi" : "en");
+}
 
 @implementation SnapAgent {
     /* Wada core lifetime objects */
@@ -49,7 +62,6 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
     uint64_t _pendingDragMs;
     BOOL _axSampleInFlight;
     uint64_t _lastAxSampleMs;
-    _Atomic uint64_t _restoreGen;   /* bumped on pause, Space change, sleep, shutdown */
     NSTimer *_tickTimer;
     BOOL _trayPreviewVisible;
 
@@ -111,7 +123,6 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
 
     _rootScope = wada_scope_create(NULL, "wada-snap");
     _bus = wada_bus_create();
-    atomic_init(&_restoreGen, 1);
     atomic_init(&_hasUndo, false);
     snap_i18n_register(_rootScope);
 
@@ -150,6 +161,8 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
         snprintf(_lastStatus, sizeof _lastStatus, "Storage unavailable: %s", wada_err_msg(&err));
     }
 
+    snap_system_lang(_snapshot.prefs.lang, sizeof _snapshot.prefs.lang);
+    _snapshot.prefs.light_theme = snap_system_prefers_light();
     wada_i18n_set_lang_code(_snapshot.prefs.lang);
 
     _axQueue = dispatch_queue_create("dev.wadalabs.wada-snap.ax", DISPATCH_QUEUE_SERIAL);
@@ -167,6 +180,7 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
 
     [self setupStatusItem];
     [self registerSystemObservers];
+    [NSApp addObserver:self forKeyPath:@"effectiveAppearance" options:0 context:kSnapAppearanceContext];
 
     /* First-launch permission onboarding: open General tab once if permissions are missing. */
     if (!_snapshot.prefs.onboarded && (!snap_ax_is_trusted(false) || !snap_input_has_listen_access())) {
@@ -178,7 +192,6 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
-    atomic_fetch_add(&_restoreGen, 1);
     [self flushPendingTraySave];
     [self cancelActiveDrag];
     [_tickTimer invalidate];
@@ -193,6 +206,7 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
         _input = NULL;
     }
 
+    [NSApp removeObserver:self forKeyPath:@"effectiveAppearance" context:kSnapAppearanceContext];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:self];
     [[NSDistributedNotificationCenter defaultCenter] removeObserver:self];
@@ -263,7 +277,6 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
 
 - (void)handleSpaceOrSleep:(NSNotification *)n {
     (void)n;
-    atomic_fetch_add(&_restoreGen, 1);
     [self cancelActiveDrag];
 }
 
@@ -312,58 +325,6 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
     [self updateStatusItemIcon];
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Wada Snap"];
 
-    NSString *pauseTitle = [NSString stringWithUTF8String:wada_tr(_snapshot.prefs.paused ? "Resume Snapping" : "Pause Snapping")];
-    NSMenuItem *pauseItem = [[NSMenuItem alloc] initWithTitle:pauseTitle action:@selector(menuTogglePause:) keyEquivalent:@""];
-    pauseItem.target = self;
-    [menu addItem:pauseItem];
-
-    [menu addItem:[NSMenuItem separatorItem]];
-
-    /* Quick Snap submenu + Undo Last Snap */
-    NSMenuItem *quickMenuItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Quick Snap")]
-                                                           action:nil keyEquivalent:@""];
-    NSMenu *qsub = [[NSMenu alloc] init];
-
-    NSMenuItem *fillItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Snap Focused Window (Fill)")]
-                                                      action:@selector(menuSnapFocusedFill:) keyEquivalent:@""];
-    fillItem.target = self;
-    [qsub addItem:fillItem];
-
-    NSMenuItem *leftItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Snap Focused Window (Left Half)")]
-                                                      action:@selector(menuSnapFocusedLeft:) keyEquivalent:@""];
-    leftItem.target = self;
-    [qsub addItem:leftItem];
-
-    NSMenuItem *rightItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Snap Focused Window (Right Half)")]
-                                                       action:@selector(menuSnapFocusedRight:) keyEquivalent:@""];
-    rightItem.target = self;
-    [qsub addItem:rightItem];
-
-    NSMenuItem *topItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Snap Focused Window (Top Half)")]
-                                                     action:@selector(menuSnapFocusedTop:) keyEquivalent:@""];
-    topItem.target = self;
-    [qsub addItem:topItem];
-
-    NSMenuItem *botItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Snap Focused Window (Bottom Half)")]
-                                                     action:@selector(menuSnapFocusedBottom:) keyEquivalent:@""];
-    botItem.target = self;
-    [qsub addItem:botItem];
-
-    NSMenuItem *centerItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Center Focused Window")]
-                                                        action:@selector(menuSnapFocusedCenter:) keyEquivalent:@""];
-    centerItem.target = self;
-    [qsub addItem:centerItem];
-
-    [qsub addItem:[NSMenuItem separatorItem]];
-
-    NSMenuItem *nextDispItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Move Focused Window to Next Display")]
-                                                          action:@selector(menuMoveNextDisplay:) keyEquivalent:@""];
-    nextDispItem.target = self;
-    [qsub addItem:nextDispItem];
-
-    quickMenuItem.submenu = qsub;
-    [menu addItem:quickMenuItem];
-
     NSMenuItem *undoItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Undo Last Snap")]
                                                       action:atomic_load(&_hasUndo) ? @selector(menuUndoLastSnap:) : nil
                                                keyEquivalent:@""];
@@ -371,47 +332,10 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
     undoItem.enabled = atomic_load(&_hasUndo) ? YES : NO;
     [menu addItem:undoItem];
 
-    [menu addItem:[NSMenuItem separatorItem]];
-
-    NSMenuItem *saveGrp = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Save Window Group")]
-                                                     action:@selector(menuCaptureGroup:) keyEquivalent:@""];
-    saveGrp.target = self;
-    [menu addItem:saveGrp];
-
-    NSMenuItem *restoreMenuItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Restore Window Group")]
-                                                             action:nil keyEquivalent:@""];
-    NSMenu *sub = [[NSMenu alloc] init];
-    if (_snapshot.groups.count == 0) {
-        NSMenuItem *none = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("No Saved Groups")]
-                                                      action:nil keyEquivalent:@""];
-        none.enabled = NO;
-        [sub addItem:none];
-    } else {
-        for (int i = 0; i < _snapshot.groups.count; i++) {
-            const snap_group *g = &_snapshot.groups.items[i];
-            NSMenuItem *gi = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:g->name]
-                                                        action:@selector(menuRestoreGroup:) keyEquivalent:@""];
-            gi.target = self;
-            gi.representedObject = [NSString stringWithUTF8String:g->id];
-            [sub addItem:gi];
-        }
-
-        /* Deleting a group is a menu action, not a settings pane. */
-        [sub addItem:[NSMenuItem separatorItem]];
-        for (int i = 0; i < _snapshot.groups.count; i++) {
-            const snap_group *g = &_snapshot.groups.items[i];
-            NSString *title = [NSString stringWithFormat:@"%@ %@",
-                               [NSString stringWithUTF8String:wada_tr("Delete")],
-                               [NSString stringWithUTF8String:g->name]];
-            NSMenuItem *di = [[NSMenuItem alloc] initWithTitle:title
-                                                        action:@selector(menuDeleteGroup:) keyEquivalent:@""];
-            di.target = self;
-            di.representedObject = [NSString stringWithUTF8String:g->id];
-            [sub addItem:di];
-        }
-    }
-    restoreMenuItem.submenu = sub;
-    [menu addItem:restoreMenuItem];
+    NSString *pauseTitle = [NSString stringWithUTF8String:wada_tr(_snapshot.prefs.paused ? "Resume Snapping" : "Pause Snapping")];
+    NSMenuItem *pauseItem = [[NSMenuItem alloc] initWithTitle:pauseTitle action:@selector(menuTogglePause:) keyEquivalent:@""];
+    pauseItem.target = self;
+    [menu addItem:pauseItem];
 
     [menu addItem:[NSMenuItem separatorItem]];
 
@@ -419,15 +343,6 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
                                                           action:@selector(menuOpenSettings:) keyEquivalent:@","];
     settingsItem.target = self;
     [menu addItem:settingsItem];
-
-    if (!snap_ax_is_trusted(false)) {
-        NSMenuItem *permItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Permissions…")]
-                                                          action:@selector(menuOpenPermissions:) keyEquivalent:@""];
-        permItem.target = self;
-        [menu addItem:permItem];
-    }
-
-    [menu addItem:[NSMenuItem separatorItem]];
 
     NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:wada_tr("Quit Wada Snap")]
                                                       action:@selector(menuQuit:) keyEquivalent:@"q"];
@@ -438,26 +353,13 @@ static NSString *const kSnapActivateNotification = @"dev.wadalabs.wada-snap.acti
 }
 
 - (void)menuTogglePause:(id)sender { (void)sender; [self setPaused:!_snapshot.prefs.paused]; }
-- (void)menuOpenSettings:(id)sender { (void)sender; [self openSettingsOnTab:SNAP_SETTINGS_TAB_SNAPPING]; }
-- (void)menuCaptureGroup:(id)sender {
+- (void)menuOpenSettings:(id)sender {
     (void)sender;
-    char name[64];
-    wada_trf(name, sizeof name, "Workspace %d", _snapshot.groups.count + 1);
-    [self captureGroupWithName:name];
+    /* Missing access is explained on General, so open there until it is granted. */
+    BOOL ready = snap_ax_is_trusted(false) && snap_input_has_listen_access();
+    [self openSettingsOnTab:ready ? SNAP_SETTINGS_TAB_SNAPPING : SNAP_SETTINGS_TAB_GENERAL];
 }
-
-- (void)menuDeleteGroup:(NSMenuItem *)sender {
-    NSString *gid = sender.representedObject;
-    if (gid) [self deleteGroupWithId:gid.UTF8String];
-    [self rebuildMenu];
-}
-- (void)menuOpenPermissions:(id)sender { (void)sender; [self openSettingsOnTab:SNAP_SETTINGS_TAB_GENERAL]; }
 - (void)menuQuit:(id)sender { (void)sender; [NSApp terminate:nil]; }
-
-- (void)menuRestoreGroup:(NSMenuItem *)sender {
-    NSString *gid = sender.representedObject;
-    if (gid.length) [self restoreGroupWithId:gid.UTF8String];
-}
 
 - (void)recordUndoOnAxQueue:(const snap_window_ref *)ref originalFrame:(snap_rect)origFrame {
     if (_undoWindow) {
@@ -878,7 +780,6 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
 
 - (void)setPaused:(BOOL)paused {
     _snapshot.prefs.paused = paused;
-    if (paused) atomic_fetch_add(&_restoreGen, 1);
     if (_storage) snap_storage_save_prefs(_storage, &_snapshot.prefs, NULL);
     if (_bus) wada_bus_publish(_bus, "snap/paused", &_snapshot.prefs.paused, sizeof _snapshot.prefs.paused);
     [self syncEventMonitor];
@@ -887,26 +788,25 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
     [_settings reloadFromAgent];
 }
 
-- (void)setLightTheme:(BOOL)lightTheme {
-    _snapshot.prefs.light_theme = lightTheme;
-    if (_storage) snap_storage_save_prefs(_storage, &_snapshot.prefs, NULL);
-    [_overlay setLightTheme:lightTheme];
-    [_settings reloadFromAgent];
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object
+                        change:(NSDictionary *)change context:(void *)context {
+    if (context != kSnapAppearanceContext) {
+        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        bool light = snap_system_prefers_light();
+        if (light == self->_snapshot.prefs.light_theme) return;
+        self->_snapshot.prefs.light_theme = light;
+        [self->_overlay setLightTheme:light];
+        [self->_settings reloadFromAgent];
+    });
 }
 
 - (void)setHotkeysEnabled:(BOOL)enabled {
     _snapshot.prefs.hotkeys_enabled = enabled;
     if (_storage) snap_storage_save_prefs(_storage, &_snapshot.prefs, NULL);
     [self syncHotkeys];
-    [_settings reloadFromAgent];
-}
-
-- (void)setLanguageCode:(const char *)langCode {
-    if (!langCode || !langCode[0]) return;
-    snprintf(_snapshot.prefs.lang, sizeof _snapshot.prefs.lang, "%s", langCode);
-    wada_i18n_set_lang_code(_snapshot.prefs.lang);
-    if (_storage) snap_storage_save_prefs(_storage, &_snapshot.prefs, NULL);
-    [self rebuildMenu];
     [_settings reloadFromAgent];
 }
 
@@ -1051,107 +951,6 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
     } else if (!visible && _drag.phase == SNAP_DRAG_IDLE) {
         [_overlay hideAll];
     }
-    [_settings reloadFromAgent];
-}
-
-/* ---- Window Groups ---- */
-
-- (void)captureGroupWithName:(const char *)name {
-    if (!name || !name[0]) return;
-    char rawId[32];
-    wada_id_make(rawId, sizeof rawId);
-    NSString *nsGid = [NSString stringWithFormat:@"grp-%s", rawId];
-    NSString *nsGname = [NSString stringWithUTF8String:name];
-    NSString *nsSalt = [NSString stringWithUTF8String:_snapshot.group_salt];
-
-    typedef struct { int count; snap_display items[SNAP_MAX_DISPLAYS]; } disp_snap;
-    disp_snap ds;
-    ds.count = snap_displays_query(ds.items);
-
-    dispatch_async(_axQueue, ^{
-        snap_inventory inv;
-        snap_inventory_capture(nsSalt.UTF8String, ds.items, ds.count, &inv);
-        snap_group grp;
-        int skipped = 0;
-        int captured = snap_group_capture(nsGid.UTF8String, nsGname.UTF8String, inv.windows, inv.count,
-                                          ds.items, ds.count, &grp, &skipped);
-        snap_inventory_free(&inv);
-
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (captured > 0 && _snapshot.groups.count < SNAP_MAX_GROUPS) {
-                if (!_storage || snap_storage_save_group(_storage, &grp, NULL) == WADA_OK) {
-                    _snapshot.groups.items[_snapshot.groups.count++] = grp;
-                    [self rebuildMenu];
-                }
-            }
-            char msg[160];
-            wada_trf(msg, sizeof msg, "Captured %d windows (%d skipped)", captured, skipped);
-            [self showToastMsg:msg];
-        });
-    });
-}
-
-- (void)restoreGroupWithId:(const char *)groupId {
-    if (!groupId || !groupId[0]) return;
-    int idx = -1;
-    for (int i = 0; i < _snapshot.groups.count; i++) {
-        if (strcmp(_snapshot.groups.items[i].id, groupId) == 0) {
-            idx = i;
-            break;
-        }
-    }
-    if (idx < 0) return;
-    snap_group grp = _snapshot.groups.items[idx];
-    NSString *nsSalt = [NSString stringWithUTF8String:_snapshot.group_salt];
-    typedef struct { int count; snap_display items[SNAP_MAX_DISPLAYS]; } disp_snap;
-    disp_snap ds;
-    ds.count = snap_displays_query(ds.items);
-
-    uint64_t expectedRestoreGen = atomic_load(&_restoreGen);
-
-    dispatch_async(_axQueue, ^{
-        snap_inventory inv;
-        snap_inventory_capture(nsSalt.UTF8String, ds.items, ds.count, &inv);
-        snap_restore_plan plan;
-        snap_group_plan_restore(&grp, inv.windows, inv.count, ds.items, ds.count, &plan);
-
-        int moved = 0, failed = 0;
-        int skipped = plan.skipped_missing + plan.skipped_ambiguous;
-
-        for (int i = 0; i < plan.count; i++) {
-            if (atomic_load(&_restoreGen) != expectedRestoreGen) break;
-            const snap_restore_item *it = &plan.items[i];
-            if (it->kind != SNAP_RESTORE_MOVE) continue;
-            const snap_window_ref *ref = snap_inventory_find_ref(&inv, it->live_id);
-            if (!ref) { skipped++; continue; }
-            snap_rect settled;
-            snap_apply_result res = snap_window_apply_frame(ref, it->target_frame, &settled);
-            if (res == SNAP_APPLY_OK || res == SNAP_APPLY_CLAMPED) moved++;
-            else failed++;
-        }
-        snap_inventory_free(&inv);
-
-        dispatch_async(dispatch_get_main_queue(), ^{
-            char msg[160];
-            wada_trf(msg, sizeof msg, "Restored %d, skipped %d, failed %d", moved, skipped, failed);
-            [self showToastMsg:msg];
-        });
-    });
-}
-
-- (void)deleteGroupWithId:(const char *)groupId {
-    if (!groupId) return;
-    if (_storage && snap_storage_delete_group(_storage, groupId, NULL) != WADA_OK) return;
-    for (int i = 0; i < _snapshot.groups.count; i++) {
-        if (strcmp(_snapshot.groups.items[i].id, groupId) == 0) {
-            for (int j = i; j + 1 < _snapshot.groups.count; j++) {
-                _snapshot.groups.items[j] = _snapshot.groups.items[j + 1];
-            }
-            _snapshot.groups.count--;
-            break;
-        }
-    }
-    [self rebuildMenu];
     [_settings reloadFromAgent];
 }
 

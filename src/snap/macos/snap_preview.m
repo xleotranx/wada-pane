@@ -68,7 +68,9 @@
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     (void)note;
     [self loadSnapshot];
-    _light = _snap.prefs.light_theme;
+    NSAppearanceName look = [NSApp.effectiveAppearance
+        bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    _light = ![look isEqualToString:NSAppearanceNameDarkAqua];
     _overlay = [[SnapOverlayController alloc] initWithLightTheme:_light];
 
     _status = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];

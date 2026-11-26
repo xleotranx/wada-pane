@@ -53,8 +53,10 @@ typedef struct snap_settings_ui_state {
     int tray_count;
     int tray_order[SNAP_MAX_STACKS];
     cui_rect tray_row_rect[SNAP_MAX_STACKS];   /* last frame's row, for reading order */
+    cui_rect tray_x_rect[SNAP_MAX_STACKS];     /* last frame's remove button */
+    int row_press;                             /* row under a press that may become a click */
+    cui_vec2 row_press_at;
 
-    bool advanced_open;
     bool want_add_popover;      /* set by a control drawn after its popover */
     char error_banner[192];
 } snap_settings_ui_state;
@@ -74,6 +76,10 @@ static void a11y_regf(cui_ctx *ui, int role, const char *value, bool enabled, bo
     vsnprintf(label, sizeof label, fmt, ap);
     va_end(ap);
     a11y_reg(ui, role, label, value, enabled, selected);
+}
+
+static bool cui_rect_contains_pt(cui_rect r, cui_vec2 p) {
+    return r.w > 0.0f && p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
 }
 
 /* ---- Names ---- */
@@ -739,6 +745,12 @@ static void compose_snapping(cui_ctx *ui, snap_settings_ui_state *s, const snap_
             /* The rows are cards already; a card around them would only add a
              * box that is mostly empty when the tray is short. */
             cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .scroll_y = true, .gap = 6) {
+                    /* A press and release in place on a row is a click; anything
+                     * that moves is the reorder drag. */
+                    cui_vec2 mouse = cui_mouse_pos(ui);
+                    bool mouse_down = cui_mouse_down(ui, CUI_MOUSE_LEFT);
+                    bool press_now = cui_mouse_clicked(ui, CUI_MOUSE_LEFT);
+                    bool release_now = !mouse_down && s->row_press >= 0;
                     cui_reorder_begin(ui, "tray_list", s->tray_order, s->tray_count);
                     for (int pos = 0; pos < s->tray_count; pos++) {
                         int ididx = s->tray_order[pos];
@@ -748,53 +760,56 @@ static void compose_snapping(cui_ctx *ui, snap_settings_ui_state *s, const snap_
                         const snap_layout *lay = &snap->layouts.items[li];
 
                         /* The reorder widget already draws the row: grip, surface and
-                         * padding. Content goes straight in, no nested row. */
+                         * padding. Content goes straight in, no nested row. The whole
+                         * row opens the editor; the thumbnail already shows the zones. */
                         cui_reorder_item_begin(ui, pos);
-                        char meta[96];
-                        wada_trf(meta, sizeof meta,
-                                 lay->zone_count == 1 ? "%d zone" : "%d zones", lay->zone_count);
                         char item_label[200];
-                        wada_trf(item_label, sizeof item_label, "%s, %s", layout_display_name(lay), meta);
-                        /* Register the row before its buttons so it is read first;
+                        wada_trf(item_label, sizeof item_label, "%s %s", wada_tr("Edit"),
+                                 layout_display_name(lay));
+                        /* Register the row before its button so it is read first;
                          * the rect comes from last frame, which is stable here. */
-                        snap_a11y_add(SNAP_A11Y_TEXT, item_label, NULL,
+                        snap_a11y_add(SNAP_A11Y_BUTTON, item_label, NULL,
                                       s->tray_row_rect[pos], true, false);
+                        bool row_hover = cui_rect_contains_pt(s->tray_row_rect[pos], mouse);
                         char row_box[48];
                         snprintf(row_box, sizeof row_box, "tray_row_%s", lay->id);
                         cui_box(ui, .id = row_box, .width = CUI_FILL, .dir = CUI_ROW,
                                 .align = CUI_ALIGN_CENTER, .gap = 10) {
-                        snap_tray_item_thumb_data td;
-                        td.layout = lay;
-                        td.light_theme = snap->prefs.light_theme;
-                        char cid[64];
-                        snprintf(cid, sizeof cid, "t_thumb_%s", lay->id);
-                        cui_canvas(ui, cid, CUI_PX(46), CUI_PX(28), snap_paint_tray_item_thumb, &td, sizeof td);
-
-
-                        cui_column(ui, .gap = 0) {
+                            snap_tray_item_thumb_data td;
+                            td.layout = lay;
+                            td.light_theme = snap->prefs.light_theme;
+                            char cid[64];
+                            snprintf(cid, sizeof cid, "t_thumb_%s", lay->id);
+                            cui_canvas(ui, cid, CUI_PX(46), CUI_PX(28), snap_paint_tray_item_thumb, &td, sizeof td);
                             cui_text(ui, layout_display_name(lay), .font = CUI_FONT_MEDIUM, .size = 13);
-                            cui_muted(ui, meta);
+                            cui_spacer(ui);
+                            /* Quiet until the row is hovered: one control per row, not
+                             * a column of identical icons. */
+                            bool remove_hit = cui_icon_button_ex(ui, CUI_ICON_X,
+                                &(cui_button_opts){.variant = CUI_BUTTON_GHOST,
+                                                   .size = CUI_SIZE_SM,
+                                                   .color = row_hover ? CUI_COLOR_FOREGROUND
+                                                                      : CUI_COLOR_BORDER,
+                                                   .tooltip = wada_tr("Remove from tray")});
+                            s->tray_x_rect[pos] = cui_last_rect(ui);
+                            a11y_regf(ui, SNAP_A11Y_BUTTON, NULL, true, false, "%s %s",
+                                      wada_tr("Remove from tray"), layout_display_name(lay));
+                            if (remove_hit) snprintf(pending_remove, sizeof pending_remove, "%s", lay->id);
                         }
-                        cui_spacer(ui);
-                        bool edit_hit = cui_icon_button_ex(ui, CUI_ICON_PENCIL,
-                                                           &(cui_button_opts){.variant = CUI_BUTTON_GHOST,
-                                                                              .size = CUI_SIZE_SM,
-                                                                              .tooltip = wada_tr("Edit")});
-                        a11y_regf(ui, SNAP_A11Y_BUTTON, NULL, true, false, "%s %s",
-                                  wada_tr("Edit"), item_label);
-                        if (edit_hit) pending_open = lay->id;
-
-                        bool remove_hit = cui_icon_button_ex(ui, CUI_ICON_X,
-                                                             &(cui_button_opts){.variant = CUI_BUTTON_GHOST,
-                                                                                .size = CUI_SIZE_SM,
-                                                                                .tooltip = wada_tr("Remove from tray")});
-                        a11y_regf(ui, SNAP_A11Y_BUTTON, NULL, true, false, "%s %s",
-                                  wada_tr("Remove from tray"), layout_display_name(lay));
-                        if (remove_hit) snprintf(pending_remove, sizeof pending_remove, "%s", lay->id);
+                        if (press_now && row_hover &&
+                            !cui_rect_contains_pt(s->tray_x_rect[pos], mouse)) {
+                            s->row_press = pos;
+                            s->row_press_at = mouse;
+                        }
+                        if (release_now && s->row_press == pos && row_hover &&
+                            fabsf(mouse.x - s->row_press_at.x) < 4.0f &&
+                            fabsf(mouse.y - s->row_press_at.y) < 4.0f) {
+                            pending_open = lay->id;
                         }
                         s->tray_row_rect[pos] = cui_get_rect(ui, cui_make_id(ui, row_box));
                         cui_reorder_item_end(ui);
                     }
+                if (release_now) s->row_press = -1;
                 if (cui_reorder_end(ui)) {
                     char next[SNAP_MAX_STACKS][SNAP_MAX_ID_BYTES];
                     for (int i = 0; i < s->tray_count; i++) {
@@ -851,14 +866,14 @@ typedef struct snap_hotkey_row {
     const char *keys;
 } snap_hotkey_row;
 
-/* Five rows, not eight: one family per row keeps the list scannable and the
- * pane short enough to fit without scrolling. Words come from the menu items. */
+/* One family per row, named by what happens; the heading says they are
+ * shortcuts and the window they act on is always the focused one. */
 static const snap_hotkey_row k_hotkeys[] = {
-    {"Snap Focused Window (Fill)", "Ctrl Opt Return"},
-    {"Snap Focused Window (Halves)", "Ctrl Opt ← → ↑ ↓"},
-    {"Center Focused Window", "Ctrl Opt C"},
-    {"Move Focused Window to Next Display", "Ctrl Opt N"},
-    {"Undo Last Snap", "Ctrl Opt Z"},
+    {"Fill", "Ctrl Opt Return"},
+    {"Halves", "Ctrl Opt ← → ↑ ↓"},
+    {"Center", "Ctrl Opt C"},
+    {"Next Display", "Ctrl Opt N"},
+    {"Undo", "Ctrl Opt Z"},
 };
 
 static void compose_general(cui_ctx *ui, snap_settings_ui_state *s, const snap_storage_snapshot *snap) {
@@ -868,9 +883,6 @@ static void compose_general(cui_ctx *ui, snap_settings_ui_state *s, const snap_s
 
     bool want_accessibility = false;
     bool want_input_monitoring = false;
-    bool set_light = snap->prefs.light_theme;
-    int lang_index = (strcmp(snap->prefs.lang, "vi") == 0) ? 1 : 0;
-    bool lang_changed = false;
     bool login_on = (loginSt == SNAP_LOGIN_ENABLED);
     bool login_changed = false;
     bool hotkeys_on = snap->prefs.hotkeys_enabled;
@@ -895,49 +907,7 @@ static void compose_general(cui_ctx *ui, snap_settings_ui_state *s, const snap_s
             }
         }
 
-        cui_card(ui, .width = CUI_FILL, .pad = 14, .gap = 12) {
-            cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 12) {
-                cui_text(ui, wada_tr("Theme"));
-                cui_spacer(ui);
-                const char *themes[2] = {wada_tr("Dark"), wada_tr("Light")};
-                const char *themeIcons[2] = {CUI_ICON_MOON, CUI_ICON_SUN};
-                int chosen = set_light ? 1 : 0;
-                if (cui_segmented_ex(ui, "theme_seg", themes, 2, &chosen,
-                                     &(cui_segmented_opts){.size = CUI_SIZE_SM, .icons = themeIcons})) {
-                    set_light = (chosen == 1);
-                }
-                cui_rect seg = cui_last_rect(ui);
-                float segw = seg.w / 2.0f;
-                for (int t = 0; t < 2; t++) {
-                    char radio[96];
-                    snprintf(radio, sizeof radio, "%s: %s", wada_tr("Theme"), themes[t]);
-                    snap_a11y_add(SNAP_A11Y_RADIO, radio, NULL,
-                                  (cui_rect){seg.x + segw * (float)t, seg.y, segw, seg.h},
-                                  true, (set_light ? 1 : 0) == t);
-                }
-            }
-
-            cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 12) {
-                cui_text(ui, wada_tr("Language"));
-                cui_spacer(ui);
-                const char *langs[2] = {"English", "Tiếng Việt"};
-                int chosen = lang_index;
-                if (cui_segmented_ex(ui, "lang_seg", langs, 2, &chosen,
-                                     &(cui_segmented_opts){.size = CUI_SIZE_SM})) {
-                    lang_index = chosen;
-                    lang_changed = true;
-                }
-                cui_rect seg = cui_last_rect(ui);
-                float segw = seg.w / 2.0f;
-                for (int t = 0; t < 2; t++) {
-                    char radio[96];
-                    snprintf(radio, sizeof radio, "%s: %s", wada_tr("Language"), langs[t]);
-                    snap_a11y_add(SNAP_A11Y_RADIO, radio, NULL,
-                                  (cui_rect){seg.x + segw * (float)t, seg.y, segw, seg.h},
-                                  true, lang_index == t);
-                }
-            }
-
+        cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 12) {
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 12) {
                 cui_text(ui, wada_tr("Launch at Login"));
                 if (loginSt == SNAP_LOGIN_PENDING) {
@@ -954,11 +924,11 @@ static void compose_general(cui_ctx *ui, snap_settings_ui_state *s, const snap_s
 
         cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 12) {
             cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 12) {
-                cui_text(ui, wada_tr("Enable Global Shortcuts"));
+                cui_text(ui, wada_tr("Keyboard Shortcuts"));
                 cui_spacer(ui);
                 cui_push_id(ui, "switch_hotkeys");
                 bool hk_hit = cui_switch(ui, "", &hotkeys_on);
-                a11y_reg(ui, SNAP_A11Y_CHECKBOX, wada_tr("Enable Global Shortcuts"), NULL,
+                a11y_reg(ui, SNAP_A11Y_CHECKBOX, wada_tr("Keyboard Shortcuts"), NULL,
                          true, hotkeys_on);
                 if (hk_hit) hotkeys_changed = true;
                 cui_pop_id(ui);
@@ -982,39 +952,26 @@ static void compose_general(cui_ctx *ui, snap_settings_ui_state *s, const snap_s
             }
         }
 
-        cui_card(ui, .width = CUI_FILL, .pad = 16, .gap = 10) {
-            cui_accordion(ui, wada_tr("Advanced"), &s->advanced_open) {
-                a11y_reg(ui, SNAP_A11Y_BUTTON, wada_tr("Advanced"), NULL, true, true);
-                cui_row(ui, .width = CUI_FILL, .gap = 8) {
-                    bool exp_hit = cui_button(ui, wada_tr("Export Config…"), .icon = CUI_ICON_UPLOAD,
-                                              .variant = CUI_BUTTON_SECONDARY, .size = CUI_SIZE_SM);
-                    a11y_reg(ui, SNAP_A11Y_BUTTON, wada_tr("Export Config…"), NULL, true, false);
-                    if (exp_hit) do_export = true;
-
-                    bool imp_hit = cui_button(ui, wada_tr("Import Config…"), .icon = CUI_ICON_DOWNLOAD,
-                                              .variant = CUI_BUTTON_SECONDARY, .size = CUI_SIZE_SM);
-                    a11y_reg(ui, SNAP_A11Y_BUTTON, wada_tr("Import Config…"), NULL, true, false);
-                    if (imp_hit) do_import = true;
-                }
-                if (snap->incompatible_version && snap->diagnostic[0]) {
-                    cui_text(ui, snap->diagnostic, .size = 12, .color = CUI_COLOR_DANGER);
-                }
-            }
-        }
-
         cui_spacer(ui);
+
+        /* Moving a setup between Macs is rare: two quiet buttons at the foot,
+         * not a section of its own. */
+        cui_row(ui, .width = CUI_FILL, .gap = 4) {
+            bool exp_hit = cui_button(ui, wada_tr("Export Config…"), .variant = CUI_BUTTON_GHOST, .color = CUI_COLOR_TEXT_MUTED,
+                                      .size = CUI_SIZE_SM);
+            a11y_reg(ui, SNAP_A11Y_BUTTON, wada_tr("Export Config…"), NULL, true, false);
+            if (exp_hit) do_export = true;
+
+            bool imp_hit = cui_button(ui, wada_tr("Import Config…"), .variant = CUI_BUTTON_GHOST, .color = CUI_COLOR_TEXT_MUTED,
+                                      .size = CUI_SIZE_SM);
+            a11y_reg(ui, SNAP_A11Y_BUTTON, wada_tr("Import Config…"), NULL, true, false);
+            if (imp_hit) do_import = true;
+        }
+        if (snap->incompatible_version && snap->diagnostic[0]) {
+            cui_text(ui, snap->diagnostic, .size = 12, .color = CUI_COLOR_DANGER);
+        }
     }
 
-    if (set_light != snap->prefs.light_theme) {
-        if ([s->agent respondsToSelector:@selector(setLightTheme:)]) {
-            [s->agent setLightTheme:set_light ? YES : NO];
-        }
-    }
-    if (lang_changed) {
-        if ([s->agent respondsToSelector:@selector(setLanguageCode:)]) {
-            [s->agent setLanguageCode:(lang_index == 1) ? "vi" : "en"];
-        }
-    }
     if (login_changed) {
         if ([s->agent respondsToSelector:@selector(setLoginItemEnabled:)]) {
             [s->agent setLoginItemEnabled:login_on ? YES : NO];
@@ -1091,6 +1048,7 @@ static void settings_compose(cui_ctx *ui, void *user) {
     _agent = agent;
     memset(&_uiState, 0, sizeof _uiState);
     _uiState.agent = agent;
+    _uiState.row_press = -1;
     return self;
 }
 
@@ -1246,13 +1204,7 @@ static void settings_compose(cui_ctx *ui, void *user) {
 }
 - (const snap_storage_snapshot *)snapshot { return &_snap; }
 /* The optional setters, so the accessibility probe can observe a click landing. */
-- (void)setLightTheme:(BOOL)lightTheme { _snap.prefs.light_theme = lightTheme ? true : false; }
 - (void)setHotkeysEnabled:(BOOL)enabled { _snap.prefs.hotkeys_enabled = enabled ? true : false; }
-- (void)setLanguageCode:(const char *)langCode {
-    if (!langCode) return;
-    snprintf(_snap.prefs.lang, sizeof _snap.prefs.lang, "%s", langCode);
-    wada_i18n_set_lang_code(_snap.prefs.lang);
-}
 - (BOOL)saveCustomLayout:(const snap_layout *)layout errorOut:(wada_err *)err {
     if (!layout) return NO;
     return snap_layout_set_upsert(&_snap.layouts, layout, err) == WADA_OK;
@@ -1283,6 +1235,7 @@ void snap_settings_a11y_probe(const char *script, int screenIndex) {
         snap_settings_ui_state st;
         memset(&st, 0, sizeof st);
         st.agent = stub;
+        st.row_press = -1;
         st.active_tab = (screenIndex == 1) ? SNAP_SETTINGS_TAB_GENERAL : SNAP_SETTINGS_TAB_SNAPPING;
         if (screenIndex >= 2) {
             st.screen = SNAP_SCREEN_EDITOR;
@@ -1414,6 +1367,7 @@ BOOL snap_settings_render_screenshots(const char *outDir, BOOL lightTheme) {
     snap_settings_ui_state st;
     memset(&st, 0, sizeof st);
     st.agent = stub;
+    st.row_press = -1;
 
     const char *names[3] = {"snapping", "general", "editor"};
     for (int t = 0; t < 3; t++) {

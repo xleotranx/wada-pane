@@ -11,8 +11,24 @@ behaviour, and this one does.
   build can be checked straight away.
 
 ### Changed
+- Light/dark and English/Tiếng Việt follow macOS. The Theme and Language
+  settings are gone; pick a per-app language in System Settings if needed.
+- The menu bar is Undo Last Snap, Pause Snapping, Settings…, Quit. Settings…
+  opens General while a permission is missing.
+- Click a tray row to edit it. The pencil button and the zone count under each
+  name are gone, and the remove button stays quiet until the row is hovered.
+- Shortcut labels are short (Fill, Halves, Center, Next Display, Undo) under a
+  **Keyboard Shortcuts** switch. Export and Import are two quiet buttons at the
+  foot of General instead of an Advanced section.
 - The drag tray draws zones straight on the glass: no box around each layout,
   and idle zones read as available instead of disabled.
+
+### Removed
+- Window Groups (Save, Restore and Delete in the menu bar). Saved groups stay
+  in the database untouched.
+- The Quick Snap submenu, which repeated the keyboard shortcuts.
+- The Permissions… menu item; Settings… covers it.
+- 86 unused translation strings left over from removed features.
 
 ### Fixed
 - The tray and toasts had square bottom corners and a rectangular shadow under

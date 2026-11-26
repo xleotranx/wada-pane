@@ -25,9 +25,7 @@ typedef enum snap_login_status {
 - (BOOL)isTrayPreviewVisible;
 @optional
 - (void)setPaused:(BOOL)paused;
-- (void)setLightTheme:(BOOL)lightTheme;
 - (void)setHotkeysEnabled:(BOOL)enabled;
-- (void)setLanguageCode:(const char *)langCode;
 - (void)setLoginItemEnabled:(BOOL)enabled;
 - (void)requestAccessibilityPrompt;
 - (void)openAccessibilitySettings;
@@ -39,9 +37,6 @@ typedef enum snap_login_status {
 - (BOOL)saveTrayConfig:(const snap_tray_config *)tray errorOut:(wada_err *)err;
 - (void)updateTrayConfigDraft:(const snap_tray_config *)tray;
 - (void)setTrayPreviewVisible:(BOOL)visible;
-- (void)captureGroupWithName:(const char *)name;
-- (void)restoreGroupWithId:(const char *)groupId;
-- (void)deleteGroupWithId:(const char *)groupId;
 - (void)exportConfigInteractive;
 - (void)importConfigInteractive;
 @end
@@ -57,9 +52,7 @@ typedef enum snap_login_status {
 
 /* User actions invoked by menu bar or Settings */
 - (void)setPaused:(BOOL)paused;
-- (void)setLightTheme:(BOOL)lightTheme;
 - (void)setHotkeysEnabled:(BOOL)enabled;
-- (void)setLanguageCode:(const char *)langCode;
 - (void)setLoginItemEnabled:(BOOL)enabled;
 - (void)requestAccessibilityPrompt;
 - (void)openAccessibilitySettings;
@@ -76,11 +69,6 @@ typedef enum snap_login_status {
 - (void)updateTrayConfigDraft:(const snap_tray_config *)tray;
 - (void)setTrayPreviewVisible:(BOOL)visible;
 - (BOOL)isTrayPreviewVisible;
-
-/* Window groups */
-- (void)captureGroupWithName:(const char *)name;
-- (void)restoreGroupWithId:(const char *)groupId;
-- (void)deleteGroupWithId:(const char *)groupId;
 
 /* Config import / export (runs native NSOpenPanel / NSSavePanel) */
 - (void)exportConfigInteractive;
