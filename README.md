@@ -17,12 +17,17 @@ A lightweight, native macOS menu-bar window snapping utility built in C99, Objec
 - Apple Silicon Mac (`arm64`)
 - macOS 14 Sonoma or later
 - Xcode Command Line Tools and CMake 3.16+ (to build from source)
+- The [wada-c](https://github.com/xleotranx/wada-c) submodule (the shared core,
+  SQLite provider, i18n, instance lock and vendored CUI live there):
+  `git submodule update --init --recursive`. Pass `-DWADA_C_DIR=<path>` to use
+  a checkout from somewhere else.
 
 ## Build & Run
 
 ```bash
+git submodule update --init --recursive   # first checkout only
 cmake -S . -B build/snap-debug \
-  -DWADA_BUILD_SNAP=ON -DWADA_BUILD_TESTS=ON \
+  -DWADA_BUILD_SNAP=ON -DWADA_PANE_TESTS=ON \
   -DCMAKE_BUILD_TYPE=Debug \
   -DCMAKE_OSX_ARCHITECTURES=arm64 \
   -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0

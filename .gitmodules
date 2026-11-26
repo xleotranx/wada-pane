@@ -1,0 +1,3 @@
+[submodule "wada-c"]
+	path = third_party/wada-c
+	url = git@github.com:xleotranx/wada-c.git

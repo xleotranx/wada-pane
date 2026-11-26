@@ -13,7 +13,7 @@ if (Test-Path $tc) {
 }
 
 $buildDir = "build/win-$($Config.ToLower())"
-cmake -S . -B $buildDir -G Ninja -DCMAKE_C_COMPILER=clang "-DCMAKE_BUILD_TYPE=$Config" -DWADA_BUILD_SNAP=ON -DWADA_BUILD_TESTS=ON
+cmake -S . -B $buildDir -G Ninja -DCMAKE_C_COMPILER=clang "-DCMAKE_BUILD_TYPE=$Config" -DWADA_BUILD_SNAP=ON -DWADA_PANE_TESTS=ON
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 cmake --build $buildDir --parallel
