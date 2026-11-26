@@ -10,7 +10,12 @@ else()
     set(WADA_IS_TOPLEVEL OFF)
 endif()
 
-option(WADA_BUILD_SNAP "Build Wada Snap macOS menu-bar utility" ${APPLE})
+if(APPLE OR WIN32)
+    set(WADA_BUILD_SNAP_DEFAULT ON)
+else()
+    set(WADA_BUILD_SNAP_DEFAULT OFF)
+endif()
+option(WADA_BUILD_SNAP "Build Wada Snap desktop utility" ${WADA_BUILD_SNAP_DEFAULT})
 option(WADA_BUILD_TESTS "Build Wada and Snap tests" ${WADA_IS_TOPLEVEL})
 
 # ---------------------------------------------------------------------------
@@ -147,6 +152,62 @@ if(APPLE AND WADA_BUILD_SNAP)
         "-framework QuartzCore"
         "-framework ServiceManagement"
     )
+elseif(WIN32 AND WADA_BUILD_SNAP)
+    set(WADA_SNAP_VERSION "0.2.0")
+
+    add_library(wada_snap_storage STATIC
+        src/snap/win32/snap_storage.c
+    )
+    target_include_directories(wada_snap_storage PUBLIC src/snap src/snap/win32 src/core src/shell)
+    if(MSVC)
+        target_compile_options(wada_snap_storage PRIVATE /W4)
+    else()
+        target_compile_options(wada_snap_storage PRIVATE -Wall -Wextra)
+    endif()
+    target_link_libraries(wada_snap_storage PUBLIC wada_snap_core wada_shell bcrypt shell32 ole32 uuid)
+
+    add_executable(wada_snap WIN32
+        src/snap/snap_i18n.c
+        src/snap/win32/main.c
+        src/snap/win32/snap_agent.c
+        src/snap/win32/snap_windows.c
+        src/snap/win32/snap_input.c
+        src/snap/win32/snap_hotkeys.c
+        src/snap/win32/snap_cui_window.c
+        src/snap/win32/snap_overlay.c
+        src/snap/win32/snap_preview.c
+        src/snap/win32/snap_settings.c
+        src/snap/win32/snap_settings_canvas.c
+    )
+    set_target_properties(wada_snap PROPERTIES
+        OUTPUT_NAME "Wada Snap"
+    )
+    target_include_directories(wada_snap PRIVATE src/snap src/snap/win32 src/core src/shell vendor/cui)
+    target_compile_definitions(wada_snap PRIVATE
+        WADA_SNAP_VERSION_STRING="${WADA_SNAP_VERSION}"
+        UNICODE
+        _UNICODE
+    )
+    if(MSVC)
+        target_compile_options(wada_snap PRIVATE /W4)
+        set_target_properties(wada_snap PROPERTIES LINK_FLAGS "/ENTRY:mainCRTStartup /STACK:8388608")
+    else()
+        target_compile_options(wada_snap PRIVATE -Wall -Wextra)
+        target_link_options(wada_snap PRIVATE -mwindows -Wl,--stack,8388608)
+    endif()
+    target_link_libraries(wada_snap PRIVATE
+        wada_snap_core
+        wada_snap_storage
+        wada_shell
+        user32
+        gdi32
+        shell32
+        dwmapi
+        comdlg32
+        bcrypt
+        ole32
+        uuid
+    )
 endif()
 
 # ---------------------------------------------------------------------------
@@ -189,10 +250,31 @@ if(WADA_BUILD_TESTS)
     target_link_libraries(snap_group_tests PRIVATE wada_snap_core)
     add_test(NAME snap_group COMMAND snap_group_tests)
 
-    # macOS storage and JSON transfer tests
+    if(WIN32)
+        foreach(_t snap_layout_tests snap_drag_tests snap_group_tests)
+            if(MSVC)
+                target_link_options(${_t} PRIVATE /STACK:8388608)
+            else()
+                target_link_options(${_t} PRIVATE -Wl,--stack,8388608)
+            endif()
+        endforeach()
+    endif()
+
+    # macOS / Windows storage and JSON transfer tests
     if(APPLE AND WADA_BUILD_SNAP)
         add_executable(snap_storage_tests tests/test_snap_storage.m)
         target_compile_options(snap_storage_tests PRIVATE -fobjc-arc -Wall -Wextra)
+        target_link_libraries(snap_storage_tests PRIVATE wada_snap_storage wada_sqlite)
+        add_test(NAME snap_storage COMMAND snap_storage_tests)
+    elseif(WIN32 AND WADA_BUILD_SNAP)
+        add_executable(snap_storage_tests tests/test_snap_storage_win32.c)
+        if(MSVC)
+            target_compile_options(snap_storage_tests PRIVATE /W4)
+            target_link_options(snap_storage_tests PRIVATE /STACK:8388608)
+        else()
+            target_compile_options(snap_storage_tests PRIVATE -Wall -Wextra)
+            target_link_options(snap_storage_tests PRIVATE -Wl,--stack,8388608)
+        endif()
         target_link_libraries(snap_storage_tests PRIVATE wada_snap_storage wada_sqlite)
         add_test(NAME snap_storage COMMAND snap_storage_tests)
     endif()
