@@ -19,6 +19,47 @@ static void make_temp_dir(char *out, size_t cap) {
     CreateDirectoryA(out, NULL);
 }
 
+static void write_text_file_utf8(const char *path, const char *text) {
+    WCHAR wpath[1024] = {0};
+    assert(MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 1024) > 0);
+    HANDLE h = CreateFileW(wpath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    assert(h != INVALID_HANDLE_VALUE);
+    DWORD written = 0;
+    DWORD len = (DWORD)strlen(text);
+    assert(WriteFile(h, text, len, &written, NULL) && written == len);
+    CloseHandle(h);
+}
+
+static void remove_dir_recursive_wide(const WCHAR *wdir) {
+    WCHAR pattern[1088];
+    _snwprintf(pattern, 1088, L"%ls\\*", wdir);
+    pattern[1087] = L'\0';
+    WIN32_FIND_DATAW ffd;
+    HANDLE h = FindFirstFileW(pattern, &ffd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(ffd.cFileName, L".") == 0 || wcscmp(ffd.cFileName, L"..") == 0) continue;
+            WCHAR child[1088];
+            _snwprintf(child, 1088, L"%ls\\%ls", wdir, ffd.cFileName);
+            child[1087] = L'\0';
+            if (ffd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                remove_dir_recursive_wide(child);
+            } else {
+                DeleteFileW(child);
+            }
+        } while (FindNextFileW(h, &ffd));
+        FindClose(h);
+    }
+    RemoveDirectoryW(wdir);
+}
+
+static void remove_dir_recursive_utf8(const char *utf8_dir) {
+    WCHAR wdir[1024] = {0};
+    if (MultiByteToWideChar(CP_UTF8, 0, utf8_dir, -1, wdir, 1024) > 0) {
+        remove_dir_recursive_wide(wdir);
+    }
+}
+
 int main(void) {
     wada_err err;
     wada_err_clear(&err);
@@ -129,6 +170,76 @@ int main(void) {
     free(reloaded);
     free(snap);
     snap_storage_close(st);
+
+    /* 6. Non-ASCII UTF-8 directory path (instance lock + SQLite + config import/export) */
+    char u_dir[MAX_PATH * 2];
+    snprintf(u_dir, sizeof u_dir, "%s\\wada-unicode-Nguy\xc3\xaan-\xc4\x90\xe1\xbb\xa9" "c", dir);
+    WCHAR wu_dir[1024] = {0};
+    assert(MultiByteToWideChar(CP_UTF8, 0, u_dir, -1, wu_dir, 1024) > 0);
+    CreateDirectoryW(wu_dir, NULL);
+
+    wada_err_clear(&err);
+    snap_storage *ust = snap_storage_open(u_dir, &err);
+    assert(ust != NULL);
+
+    wada_err_clear(&lock_err);
+    assert(snap_storage_open(u_dir, &lock_err) == NULL);
+    assert(lock_err.code == WADA_ERR_STATE);
+
+    snap_storage_snapshot *usnap = (snap_storage_snapshot *)calloc(1, sizeof *usnap);
+    assert(usnap != NULL);
+    wada_err_clear(&err);
+    assert(snap_storage_load_snapshot(ust, usnap, &err) == WADA_OK);
+    assert(err.code == WADA_OK);
+    assert(usnap->layouts.count == 2);
+
+    char u_cfg[MAX_PATH * 2];
+    snprintf(u_cfg, sizeof u_cfg, "%s\\export-t\xe1\xba\xbfp.json", u_dir);
+    wada_err_clear(&err);
+    assert(snap_storage_export_config(ust, u_cfg, &err) == WADA_OK);
+    assert(snap_storage_export_config(ust, u_cfg, &err) == WADA_OK);
+    wada_err_clear(&err);
+    assert(snap_storage_import_config(ust, u_cfg, &err) == WADA_OK);
+    assert(err.code == WADA_OK);
+
+    /* Ensure atomic export cleaned up its sibling .tmp.* file */
+    char tmp_glob[MAX_PATH * 2];
+    snprintf(tmp_glob, sizeof tmp_glob, "%s.tmp.*", u_cfg);
+    WCHAR wtmp_glob[1088] = {0};
+    assert(MultiByteToWideChar(CP_UTF8, 0, tmp_glob, -1, wtmp_glob, 1088) > 0);
+    WIN32_FIND_DATAW fd;
+    HANDLE fh = FindFirstFileW(wtmp_glob, &fd);
+    assert(fh == INVALID_HANDLE_VALUE);
+
+    free(usnap);
+    snap_storage_close(ust);
+
+    /* 7. Malformed / invalid JSON import rejection */
+    snap_import_preview bad_prev;
+    char bad_path[MAX_PATH];
+
+    snprintf(bad_path, sizeof bad_path, "%s\\bad-syntax.json", dir);
+    write_text_file_utf8(bad_path, "{bad");
+    wada_err_clear(&err);
+    assert(snap_storage_preview_import(bad_path, &bad_prev, &err) == WADA_ERR_INVALID);
+
+    snprintf(bad_path, sizeof bad_path, "%s\\bad-trailing.json", dir);
+    write_text_file_utf8(bad_path, "{} trailing");
+    wada_err_clear(&err);
+    assert(snap_storage_preview_import(bad_path, &bad_prev, &err) == WADA_ERR_INVALID);
+
+    snprintf(bad_path, sizeof bad_path, "%s\\bad-format.json", dir);
+    write_text_file_utf8(bad_path, "{\"format\":\"other\",\"version\":1,\"layouts\":[],\"tray\":{\"stacks\":[]}}");
+    wada_err_clear(&err);
+    assert(snap_storage_preview_import(bad_path, &bad_prev, &err) == WADA_ERR_INVALID);
+
+    snprintf(bad_path, sizeof bad_path, "%s\\bad-version.json", dir);
+    write_text_file_utf8(bad_path, "{\"format\":\"wada-snap-config\",\"version\":99,\"layouts\":[],\"tray\":{\"stacks\":[]}}");
+    wada_err_clear(&err);
+    assert(snap_storage_preview_import(bad_path, &bad_prev, &err) == WADA_ERR_UNSUPPORTED);
+
+    remove_dir_recursive_utf8(dir);
+
     printf("snap_storage_win32_tests: PASS\n");
     return 0;
 }

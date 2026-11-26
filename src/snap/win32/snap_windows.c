@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 struct snap_window_ref {
     HWND hwnd;
@@ -284,6 +285,7 @@ static void compute_dwm_insets(HWND hwnd, int *pad_l, int *pad_t, int *pad_r, in
 snap_apply_result snap_window_apply_frame(const snap_window_ref *ref, snap_rect target, snap_rect *out_settled) {
     if (!ref || !ref->hwnd || !IsWindow(ref->hwnd)) return SNAP_APPLY_FAILED;
     if (target.w < 40.0 || target.h < 40.0) return SNAP_APPLY_FAILED;
+    if (out_settled) *out_settled = target;
 
     HWND hwnd = ref->hwnd;
     if (IsIconic(hwnd) || IsZoomed(hwnd)) {
@@ -294,10 +296,15 @@ snap_apply_result snap_window_apply_frame(const snap_window_ref *ref, snap_rect 
     int pad_l = 0, pad_t = 0, pad_r = 0, pad_b = 0;
     compute_dwm_insets(hwnd, &pad_l, &pad_t, &pad_r, &pad_b);
 
-    int x = (int)llround(target.x) - pad_l;
-    int y = (int)llround(target.y) - pad_t;
-    int w = (int)llround(target.w) + pad_l + pad_r;
-    int h = (int)llround(target.h) + pad_t + pad_b;
+    int tx = (int)llround(target.x);
+    int ty = (int)llround(target.y);
+    int tw = (int)llround(target.w);
+    int th = (int)llround(target.h);
+
+    int x = tx - pad_l;
+    int y = ty - pad_t;
+    int w = tw + pad_l + pad_r;
+    int h = th + pad_t + pad_b;
 
     if (!SetWindowPos(hwnd, NULL, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)) {
         return SNAP_APPLY_FAILED;
@@ -306,11 +313,17 @@ snap_apply_result snap_window_apply_frame(const snap_window_ref *ref, snap_rect 
     /* Pass 2: if DPI or restored-state DWM borders changed after moving, correct once. */
     int pad_l2 = 0, pad_t2 = 0, pad_r2 = 0, pad_b2 = 0;
     compute_dwm_insets(hwnd, &pad_l2, &pad_t2, &pad_r2, &pad_b2);
-    if (pad_l2 != pad_l || pad_t2 != pad_t || pad_r2 != pad_r || pad_b2 != pad_b) {
-        int x2 = (int)llround(target.x) - pad_l2;
-        int y2 = (int)llround(target.y) - pad_t2;
-        int w2 = (int)llround(target.w) + pad_l2 + pad_r2;
-        int h2 = (int)llround(target.h) + pad_t2 + pad_b2;
+    RECT cur_vr;
+    bool have_vr = read_visual_rect(hwnd, &cur_vr);
+    bool pos_drift = have_vr &&
+        (abs(cur_vr.left - tx) > 2 || abs(cur_vr.top - ty) > 2 ||
+         abs((cur_vr.right - cur_vr.left) - tw) > 2 ||
+         abs((cur_vr.bottom - cur_vr.top) - th) > 2);
+    if (pad_l2 != pad_l || pad_t2 != pad_t || pad_r2 != pad_r || pad_b2 != pad_b || pos_drift) {
+        int x2 = tx - pad_l2;
+        int y2 = ty - pad_t2;
+        int w2 = tw + pad_l2 + pad_r2;
+        int h2 = th + pad_t2 + pad_b2;
         SetWindowPos(hwnd, NULL, x2, y2, w2, h2, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
@@ -394,23 +407,24 @@ static void query_exe_friendly_name(const WCHAR *exe_path, char *out, size_t cap
     if (GetFileVersionInfoW(exe_path, 0, sz, buf)) {
         struct lang_cp { WORD lang; WORD cp; } *trans = NULL;
         UINT trans_len = 0;
-        WORD langs[3][2] = { { 0x0409, 0x04B0 }, { 0x0409, 0x04E4 }, { 0x0000, 0x04B0 } };
-        int tries = 0;
+        WORD langs[4][2] = { { 0x0409, 0x04B0 }, { 0x0409, 0x04E4 }, { 0x0000, 0x04B0 }, { 0, 0 } };
+        int tries = 3;
         if (VerQueryValueW(buf, L"\\VarFileInfo\\Translation", (LPVOID *)&trans, &trans_len) &&
             trans && trans_len >= sizeof(*trans)) {
+            langs[3][0] = langs[2][0]; langs[3][1] = langs[2][1];
+            langs[2][0] = langs[1][0]; langs[2][1] = langs[1][1];
+            langs[1][0] = langs[0][0]; langs[1][1] = langs[0][1];
             langs[0][0] = trans[0].lang;
             langs[0][1] = trans[0].cp;
-            tries = 3;
-        } else {
-            tries = 3;
+            tries = 4;
         }
 
         static const WCHAR *const k_keys[2] = { L"FileDescription", L"ProductName" };
         for (int k = 0; k < 2 && !out[0]; k++) {
             for (int t = 0; t < tries && !out[0]; t++) {
                 WCHAR sub[96];
-                _snwprintf(sub, 96, L"\\StringFileInfo\\%04x%04x\\%ls",
-                           langs[t][0], langs[t][1], k_keys[k]);
+                swprintf(sub, 96, L"\\StringFileInfo\\%04x%04x\\%ls",
+                         langs[t][0], langs[t][1], k_keys[k]);
                 LPWSTR val = NULL;
                 UINT vlen = 0;
                 if (VerQueryValueW(buf, sub, (LPVOID *)&val, &vlen) && val && vlen > 0 && val[0]) {
@@ -472,7 +486,7 @@ static void query_window_app_info(HWND hwnd,
                     }
                     if (app_path && path_cap) {
                         WCHAR shell_uri[300];
-                        _snwprintf(shell_uri, 300, L"shell:AppsFolder\\%ls", aumid);
+                        swprintf(shell_uri, 300, L"shell:AppsFolder\\%ls", aumid);
                         WideCharToMultiByte(CP_UTF8, 0, shell_uri, -1, app_path, (int)path_cap, NULL, NULL);
                     }
                     if (has_cpath && app_name && name_cap) {
@@ -497,6 +511,23 @@ static void query_window_app_info(HWND hwnd,
                 CloseHandle(cproc);
             }
         }
+        /* Suspended/empty ApplicationFrameHost: leave app_path empty so restore won't launch the host exe. */
+        if (bundle_id && bid_cap) {
+            WideCharToMultiByte(CP_UTF8, 0, exe_name, -1, bundle_id, (int)bid_cap, NULL, NULL);
+        }
+        if (app_name && name_cap) {
+            WCHAR title_w[128] = {0};
+            if (GetWindowTextW(hwnd, title_w, 128) > 0) {
+                WideCharToMultiByte(CP_UTF8, 0, title_w, -1, app_name, (int)name_cap, NULL, NULL);
+                trim_utf8(app_name);
+            }
+            if (!app_name[0] && bundle_id && bundle_id[0]) {
+                snprintf(app_name, name_cap, "%s", bundle_id);
+                strip_exe_suffix(app_name);
+            }
+        }
+        CloseHandle(proc);
+        return;
     }
 
     if (bundle_id && bid_cap) {

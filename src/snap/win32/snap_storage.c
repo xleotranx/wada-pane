@@ -11,11 +11,13 @@
 #include "wada_store_sqlite.h"
 
 #include <ctype.h>
+#include <limits.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 struct snap_storage {
     CRITICAL_SECTION cs;
@@ -77,14 +79,26 @@ static void sb_putc(strbuf *b, char c) {
 
 static void sb_printf(strbuf *b, const char *fmt, ...) {
     char tmp[128];
-    va_list ap;
+    va_list ap, ap2;
     va_start(ap, fmt);
+    va_copy(ap2, ap);
     int n = vsnprintf(tmp, sizeof tmp, fmt, ap);
     va_end(ap);
-    if (n <= 0) return;
-    if ((size_t)n < sizeof tmp) {
-        sb_puts(b, tmp);
+    if (n <= 0) {
+        va_end(ap2);
+        return;
     }
+    if ((size_t)n < sizeof tmp) {
+        va_end(ap2);
+        sb_puts(b, tmp);
+        return;
+    }
+    if (sb_reserve(b, (size_t)n)) {
+        vsnprintf(b->data + b->len, (size_t)n + 1, fmt, ap2);
+        b->len += (size_t)n;
+        b->data[b->len] = '\0';
+    }
+    va_end(ap2);
 }
 
 static void sb_json_str(strbuf *b, const char *s) {
@@ -451,10 +465,11 @@ bool snap_storage_resolve_dir(char *out, size_t cap, wada_err *err) {
         wada_err_set(err, WADA_ERR_INVALID, "resolve_dir: invalid buffer");
         return false;
     }
-    const char *env_dir = getenv("WADA_SNAP_DATA_DIR");
+    const wchar_t *env_dir = _wgetenv(L"WADA_SNAP_DATA_DIR");
     if (env_dir && env_dir[0]) {
-        snprintf(out, cap, "%s", env_dir);
-        return true;
+        if (WideCharToMultiByte(CP_UTF8, 0, env_dir, -1, out, (int)cap, NULL, NULL) > 0 && out[0]) {
+            return true;
+        }
     }
     PWSTR local_app = NULL;
     if (SUCCEEDED(SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, NULL, &local_app)) && local_app) {
@@ -466,18 +481,21 @@ bool snap_storage_resolve_dir(char *out, size_t cap, wada_err *err) {
             return true;
         }
     }
-    const char *fallback = getenv("LOCALAPPDATA");
+    const wchar_t *fallback = _wgetenv(L"LOCALAPPDATA");
     if (fallback && fallback[0]) {
-        snprintf(out, cap, "%s\\Wada Snap", fallback);
-        return true;
+        char base[440] = {0};
+        if (WideCharToMultiByte(CP_UTF8, 0, fallback, -1, base, (int)sizeof base, NULL, NULL) > 0 && base[0]) {
+            snprintf(out, cap, "%s\\Wada Snap", base);
+            return true;
+        }
     }
     wada_err_set(err, WADA_ERR_IO, "cannot resolve LocalAppData directory");
     return false;
 }
 
 static bool ensure_dir_recursive(const char *path, wada_err *err) {
-    WCHAR wpath[MAX_PATH] = {0};
-    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, MAX_PATH) <= 0) {
+    WCHAR wpath[1024] = {0};
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 1024) <= 0) {
         wada_err_set(err, WADA_ERR_IO, "invalid data directory path");
         return false;
     }
@@ -509,6 +527,13 @@ static void encode_layout_json(strbuf *b, const snap_layout *l) {
     sb_puts(b, "]}");
 }
 
+static bool jnum_to_int(const jval *v, int *out) {
+    if (!v || v->type != J_NUM || !isfinite(v->nval)) return false;
+    if (v->nval < (double)INT_MIN || v->nval > (double)INT_MAX) return false;
+    if (out) *out = (int)v->nval;
+    return true;
+}
+
 static wada_status decode_layout_jval(const jval *obj, bool require_version,
                                       snap_layout *out, bool *out_unknown_ver, wada_err *err) {
     if (!obj || obj->type != J_OBJ) {
@@ -516,10 +541,10 @@ static wada_status decode_layout_jval(const jval *obj, bool require_version,
     }
     if (require_version) {
         const jval *ver = jobj_get(obj, "version");
-        if (!ver || ver->type != J_NUM) {
+        int iv = 0;
+        if (!jnum_to_int(ver, &iv)) {
             return wada_err_set(err, WADA_ERR_INVALID, "layout missing version");
         }
-        int iv = (int)ver->nval;
         if (iv > SNAP_RECORD_VERSION) {
             if (out_unknown_ver) *out_unknown_ver = true;
             return wada_err_set(err, WADA_ERR_UNSUPPORTED, "layout version %d is newer than supported (%d)",
@@ -561,16 +586,17 @@ static wada_status decode_layout_jval(const jval *obj, bool require_version,
         const jval *zy = jobj_get(zd, "y");
         const jval *zw = jobj_get(zd, "w");
         const jval *zh = jobj_get(zd, "h");
+        int ix = 0, iy = 0, iw = 0, ih = 0;
         if (!zid || zid->type != J_STR ||
-            !zx || zx->type != J_NUM || !zy || zy->type != J_NUM ||
-            !zw || zw->type != J_NUM || !zh || zh->type != J_NUM) {
+            !jnum_to_int(zx, &ix) || !jnum_to_int(zy, &iy) ||
+            !jnum_to_int(zw, &iw) || !jnum_to_int(zh, &ih)) {
             return wada_err_set(err, WADA_ERR_INVALID, "zone %d has invalid fields", i);
         }
         snprintf(out->zones[i].id, sizeof out->zones[i].id, "%s", zid->sval);
-        out->zones[i].x = (int)zx->nval;
-        out->zones[i].y = (int)zy->nval;
-        out->zones[i].w = (int)zw->nval;
-        out->zones[i].h = (int)zh->nval;
+        out->zones[i].x = ix;
+        out->zones[i].y = iy;
+        out->zones[i].w = iw;
+        out->zones[i].h = ih;
     }
     return snap_layout_validate(out, err);
 }
@@ -599,10 +625,10 @@ static wada_status decode_tray_jval(const jval *obj, bool require_version,
     }
     if (require_version) {
         const jval *ver = jobj_get(obj, "version");
-        if (!ver || ver->type != J_NUM) {
+        int iv = 0;
+        if (!jnum_to_int(ver, &iv)) {
             return wada_err_set(err, WADA_ERR_INVALID, "tray missing version");
         }
-        int iv = (int)ver->nval;
         if (iv > SNAP_RECORD_VERSION) {
             if (out_unknown_ver) *out_unknown_ver = true;
             return wada_err_set(err, WADA_ERR_UNSUPPORTED, "tray version %d is newer than supported (%d)",
@@ -633,13 +659,14 @@ static wada_status decode_tray_jval(const jval *obj, bool require_version,
     }
 
     const jval *vs = jobj_get(obj, "visible_stacks");
-    if (vs && vs->type == J_NUM) out->visible_stacks = (int)vs->nval;
+    int tmp_i = 0;
+    if (jnum_to_int(vs, &tmp_i)) out->visible_stacks = tmp_i;
     const jval *vf = jobj_get(obj, "vertical_fraction");
-    if (vf && vf->type == J_NUM) out->vertical_fraction = vf->nval;
+    if (vf && vf->type == J_NUM && isfinite(vf->nval)) out->vertical_fraction = vf->nval;
     const jval *gp = jobj_get(obj, "gap_px");
-    if (gp && gp->type == J_NUM) out->gap_px = gp->nval;
+    if (gp && gp->type == J_NUM && isfinite(gp->nval)) out->gap_px = gp->nval;
     const jval *dm = jobj_get(obj, "dwell_ms");
-    if (dm && dm->type == J_NUM) out->dwell_ms = (int)dm->nval;
+    if (jnum_to_int(dm, &tmp_i)) out->dwell_ms = tmp_i;
     return WADA_OK;
 }
 
@@ -676,17 +703,22 @@ static wada_status decode_group_jval(const jval *obj, snap_group *out,
         return wada_err_set(err, WADA_ERR_INVALID, "group record is not an object");
     }
     const jval *ver = jobj_get(obj, "version");
-    if (!ver || ver->type != J_NUM) {
+    int iv = 0;
+    if (!jnum_to_int(ver, &iv)) {
         return wada_err_set(err, WADA_ERR_INVALID, "group missing version");
     }
-    if ((int)ver->nval > SNAP_RECORD_VERSION) {
+    if (iv > SNAP_RECORD_VERSION) {
         if (out_unknown_ver) *out_unknown_ver = true;
-        return wada_err_set(err, WADA_ERR_UNSUPPORTED, "group version %d newer than supported", (int)ver->nval);
+        return wada_err_set(err, WADA_ERR_UNSUPPORTED, "group version %d newer than supported", iv);
+    }
+    if (iv < 1) {
+        return wada_err_set(err, WADA_ERR_INVALID, "group version %d invalid", iv);
     }
     const jval *gid = jobj_get(obj, "id");
     const jval *name = jobj_get(obj, "name");
     const jval *wins = jobj_get(obj, "windows");
-    if (!gid || gid->type != J_STR || !name || name->type != J_STR ||
+    if (!gid || gid->type != J_STR || !gid->sval[0] ||
+        !name || name->type != J_STR || !name->sval[0] ||
         !wins || wins->type != J_ARR || wins->count > SNAP_MAX_GROUP_WINDOWS) {
         return wada_err_set(err, WADA_ERR_INVALID, "group fields invalid");
     }
@@ -697,7 +729,9 @@ static wada_status decode_group_jval(const jval *obj, snap_group *out,
     out->window_count = wins->count;
     for (int i = 0; i < wins->count; i++) {
         const jval *wd = wins->items[i];
-        if (!wd || wd->type != J_OBJ) continue;
+        if (!wd || wd->type != J_OBJ) {
+            return wada_err_set(err, WADA_ERR_INVALID, "group window %d is not an object", i);
+        }
         snap_group_entry *e = &out->windows[i];
         e->launch_if_missing = true;
         const jval *f;
@@ -706,17 +740,20 @@ static wada_status decode_group_jval(const jval *obj, snap_group *out,
         if ((f = jobj_get(wd, "ax_identifier")) && f->type == J_STR) snprintf(e->ax_identifier, sizeof e->ax_identifier, "%s", f->sval);
         if ((f = jobj_get(wd, "title_hash")) && f->type == J_STR) snprintf(e->title_hash, sizeof e->title_hash, "%s", f->sval);
         if ((f = jobj_get(wd, "display_descriptor")) && f->type == J_STR) snprintf(e->display_descriptor, sizeof e->display_descriptor, "%s", f->sval);
-        if ((f = jobj_get(wd, "display_id")) && f->type == J_NUM) e->display_id = (uint32_t)f->nval;
+        if ((f = jobj_get(wd, "display_id")) && f->type == J_NUM &&
+            isfinite(f->nval) && f->nval >= 0.0 && f->nval <= (double)UINT32_MAX) {
+            e->display_id = (uint32_t)f->nval;
+        }
         if ((f = jobj_get(wd, "app_name")) && f->type == J_STR) snprintf(e->app_name, sizeof e->app_name, "%s", f->sval);
         if ((f = jobj_get(wd, "app_path")) && f->type == J_STR) snprintf(e->app_path, sizeof e->app_path, "%s", f->sval);
         if ((f = jobj_get(wd, "launch_args")) && f->type == J_STR) snprintf(e->launch_args, sizeof e->launch_args, "%s", f->sval);
         if ((f = jobj_get(wd, "launch_if_missing")) && f->type == J_BOOL) e->launch_if_missing = f->bval;
         const jval *nf = jobj_get(wd, "norm_frame");
         if (nf && nf->type == J_OBJ) {
-            if ((f = jobj_get(nf, "x")) && f->type == J_NUM) e->norm_frame.x = f->nval;
-            if ((f = jobj_get(nf, "y")) && f->type == J_NUM) e->norm_frame.y = f->nval;
-            if ((f = jobj_get(nf, "w")) && f->type == J_NUM) e->norm_frame.w = f->nval;
-            if ((f = jobj_get(nf, "h")) && f->type == J_NUM) e->norm_frame.h = f->nval;
+            if ((f = jobj_get(nf, "x")) && f->type == J_NUM && isfinite(f->nval)) e->norm_frame.x = f->nval;
+            if ((f = jobj_get(nf, "y")) && f->type == J_NUM && isfinite(f->nval)) e->norm_frame.y = f->nval;
+            if ((f = jobj_get(nf, "w")) && f->type == J_NUM && isfinite(f->nval)) e->norm_frame.w = f->nval;
+            if ((f = jobj_get(nf, "h")) && f->type == J_NUM && isfinite(f->nval)) e->norm_frame.h = f->nval;
         }
     }
     return WADA_OK;
@@ -851,7 +888,7 @@ wada_status snap_storage_load_snapshot(snap_storage *st, snap_storage_snapshot *
     wada_iter *it = NULL;
     if (st->ops->list(txn, slice_from_str("snap/layout/"), &it, err) == WADA_OK) {
         wada_slice k = {0}, v = {0};
-        while (st->ops->next(it, &k, &v, err) == WADA_OK) {
+        while (st->ops->next(it, &k, &v, NULL) == WADA_OK) {
             wada_err rec_err;
             wada_err_clear(&rec_err);
             jval *obj = parse_json_bytes(v.p, v.n, &rec_err);
@@ -917,20 +954,23 @@ wada_status snap_storage_load_snapshot(snap_storage *st, snap_storage_snapshot *
     wada_iter *git = NULL;
     if (st->ops->list(txn, slice_from_str("snap/group/"), &git, err) == WADA_OK) {
         wada_slice k = {0}, v = {0};
-        while (st->ops->next(git, &k, &v, err) == WADA_OK) {
+        while (st->ops->next(git, &k, &v, NULL) == WADA_OK) {
             if (out->groups.count >= SNAP_MAX_GROUPS) break;
             wada_err rec_err;
             wada_err_clear(&rec_err);
             jval *obj = parse_json_bytes(v.p, v.n, &rec_err);
             bool unknown_ver = false;
-            snap_group grp;
-            wada_status dst = decode_group_jval(obj, &grp, &unknown_ver, &rec_err);
+            snap_group *dst_grp = &out->groups.items[out->groups.count];
+            wada_status dst = decode_group_jval(obj, dst_grp, &unknown_ver, &rec_err);
             jval_free(obj);
             if (unknown_ver) {
+                memset(dst_grp, 0, sizeof *dst_grp);
                 out->incompatible_version = true;
                 snprintf(out->diagnostic, sizeof out->diagnostic, "%s", wada_err_msg(&rec_err));
             } else if (dst == WADA_OK) {
-                out->groups.items[out->groups.count++] = grp;
+                out->groups.count++;
+            } else {
+                memset(dst_grp, 0, sizeof *dst_grp);
             }
         }
         st->ops->iter_close(git);
@@ -1140,8 +1180,8 @@ static wada_status parse_interchange_file(const char *path,
                                           int *out_custom_count,
                                           wada_err *err) {
     if (!path || !path[0]) return wada_err_set(err, WADA_ERR_INVALID, "empty path");
-    WCHAR wpath[MAX_PATH] = {0};
-    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, MAX_PATH) <= 0) {
+    WCHAR wpath[1024] = {0};
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 1024) <= 0) {
         return wada_err_set(err, WADA_ERR_IO, "invalid config path");
     }
     HANDLE h = CreateFileW(wpath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -1264,12 +1304,14 @@ wada_status snap_storage_export_config(snap_storage *st, const char *path, wada_
     free(snap);
     if (doc.oom) { sb_free(&doc); return wada_err_set(err, WADA_ERR_NOMEM, "export json"); }
 
-    WCHAR wpath[MAX_PATH] = {0};
-    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, MAX_PATH) <= 0) {
+    WCHAR wpath[1024] = {0};
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 1024) <= 0) {
         sb_free(&doc);
         return wada_err_set(err, WADA_ERR_IO, "invalid export path");
     }
-    HANDLE h = CreateFileW(wpath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    WCHAR wtmp[1088] = {0};
+    swprintf(wtmp, 1088, L"%ls.tmp.%lu", wpath, (unsigned long)GetCurrentProcessId());
+    HANDLE h = CreateFileW(wtmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) {
         sb_free(&doc);
         return wada_err_set(err, WADA_ERR_IO, "cannot create export file");
@@ -1277,10 +1319,18 @@ wada_status snap_storage_export_config(snap_storage *st, const char *path, wada_
     DWORD written = 0;
     DWORD expected = (DWORD)doc.len;
     BOOL ok = WriteFile(h, doc.data, expected, &written, NULL);
+    if (ok && written == expected) {
+        FlushFileBuffers(h);
+    }
     CloseHandle(h);
     sb_free(&doc);
     if (!ok || written != expected) {
+        DeleteFileW(wtmp);
         return wada_err_set(err, WADA_ERR_IO, "export write failed");
+    }
+    if (!MoveFileExW(wtmp, wpath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileW(wtmp);
+        return wada_err_set(err, WADA_ERR_IO, "export commit failed");
     }
     return WADA_OK;
 }
@@ -1309,7 +1359,7 @@ wada_status snap_storage_import_config(snap_storage *st, const char *path, wada_
     wada_iter *it = NULL;
     if (st->ops->list(txn, slice_from_str("snap/layout/"), &it, err) == WADA_OK) {
         wada_slice k = {0}, v = {0};
-        while (st->ops->next(it, &k, &v, err) == WADA_OK && old_count < SNAP_MAX_LAYOUTS) {
+        while (st->ops->next(it, &k, &v, NULL) == WADA_OK && old_count < SNAP_MAX_LAYOUTS) {
             size_t n = k.n < sizeof(old_keys[0]) - 1 ? k.n : sizeof(old_keys[0]) - 1;
             memcpy(old_keys[old_count], k.p, n);
             old_keys[old_count][n] = '\0';

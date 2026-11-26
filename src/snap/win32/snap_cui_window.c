@@ -7,6 +7,7 @@
 
 #include "snap_cui_window.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -64,6 +65,23 @@ static float query_window_scale(HWND hwnd) {
         if (dpi > 0) return (float)dpi / 96.0f;
     }
     return 1.0f;
+}
+
+static void adjust_rect_for_dpi(RECT *r, DWORD style, DWORD ex, UINT dpi) {
+    typedef BOOL (WINAPI *AdjustWindowRectExForDpiFn)(LPRECT, DWORD, BOOL, DWORD, UINT);
+    static AdjustWindowRectExForDpiFn pAdjustForDpi = NULL;
+    static bool resolved = false;
+    if (!resolved) {
+        resolved = true;
+        HMODULE u32 = GetModuleHandleW(L"user32.dll");
+        if (u32) {
+            pAdjustForDpi = (AdjustWindowRectExForDpiFn)(void *)GetProcAddress(u32, "AdjustWindowRectExForDpi");
+        }
+    }
+    if (pAdjustForDpi && dpi > 0 && pAdjustForDpi(r, style, FALSE, ex, dpi)) {
+        return;
+    }
+    AdjustWindowRectEx(r, style, FALSE, ex);
 }
 
 static void apply_dwm_theme(HWND hwnd, bool light) {
@@ -242,8 +260,9 @@ static LRESULT CALLBACK cui_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             MINMAXINFO *mmi = (MINMAXINFO *)lp;
             float sc = query_window_scale(hwnd);
             RECT r = { 0, 0, (LONG)(w->min_w * sc), (LONG)(w->min_h * sc) };
-            AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE), FALSE,
-                               (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+            UINT dpi = (UINT)llroundf(sc * 96.0f);
+            adjust_rect_for_dpi(&r, (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE),
+                                (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE), dpi);
             mmi->ptMinTrackSize.x = r.right - r.left;
             mmi->ptMinTrackSize.y = r.bottom - r.top;
             return 0;
@@ -296,10 +315,17 @@ static LRESULT CALLBACK cui_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             return 0;
 
         case WM_LBUTTONUP:
-            ReleaseCapture();
+            if (GetCapture() == hwnd) ReleaseCapture();
             cui_input_mouse_move(w->ui, (float)GET_X_LPARAM(lp) / w->scale, (float)GET_Y_LPARAM(lp) / w->scale);
             cui_input_mouse_button(w->ui, CUI_MOUSE_LEFT, false);
             InvalidateRect(hwnd, NULL, FALSE);
+            return 0;
+
+        case WM_CAPTURECHANGED:
+            if ((HWND)lp != hwnd) {
+                cui_input_mouse_button(w->ui, CUI_MOUSE_LEFT, false);
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
             return 0;
 
         case WM_RBUTTONDOWN:
@@ -327,8 +353,7 @@ static LRESULT CALLBACK cui_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             }
             break;
 
-        case WM_KEYDOWN:
-        case WM_SYSKEYDOWN: {
+        case WM_KEYDOWN: {
             cui_key k = translate_vk(wp);
             if (k != CUI_KEY_NONE) {
                 cui_input_key(w->ui, k, true, current_mods());
@@ -337,14 +362,31 @@ static LRESULT CALLBACK cui_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) 
             return 0;
         }
 
-        case WM_KEYUP:
-        case WM_SYSKEYUP: {
+        case WM_SYSKEYDOWN: {
+            cui_key k = translate_vk(wp);
+            if (k != CUI_KEY_NONE) {
+                cui_input_key(w->ui, k, true, current_mods());
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            break;
+        }
+
+        case WM_KEYUP: {
             cui_key k = translate_vk(wp);
             if (k != CUI_KEY_NONE) {
                 cui_input_key(w->ui, k, false, current_mods());
                 InvalidateRect(hwnd, NULL, FALSE);
             }
             return 0;
+        }
+
+        case WM_SYSKEYUP: {
+            cui_key k = translate_vk(wp);
+            if (k != CUI_KEY_NONE) {
+                cui_input_key(w->ui, k, false, current_mods());
+                InvalidateRect(hwnd, NULL, FALSE);
+            }
+            break;
         }
 
         case WM_CHAR: {
@@ -469,10 +511,29 @@ snap_cui_window *snap_cui_window_create(const char *title,
     w->scale = query_window_scale(w->hwnd);
     if (w->scale > 1.01f) {
         RECT sr = { 0, 0, (LONG)(width * w->scale), (LONG)(height * w->scale) };
-        AdjustWindowRectEx(&sr, style, FALSE, 0);
+        UINT dpi = (UINT)llroundf(w->scale * 96.0f);
+        adjust_rect_for_dpi(&sr, style, 0, dpi);
         int sw_w = sr.right - sr.left;
         int sw_h = sr.bottom - sr.top;
-        SetWindowPos(w->hwnd, NULL, (sx - sw_w) / 2, (sy - sw_h) / 2, sw_w, sw_h,
+
+        RECT work = { 0, 0, sx, sy };
+        HMONITOR hmon = MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTONEAREST);
+        if (hmon) {
+            MONITORINFO mi;
+            memset(&mi, 0, sizeof mi);
+            mi.cbSize = sizeof mi;
+            if (GetMonitorInfoW(hmon, &mi)) work = mi.rcWork;
+        }
+        int work_w = work.right - work.left;
+        int work_h = work.bottom - work.top;
+        if (sw_w > work_w - 16 && work_w > 32) sw_w = work_w - 16;
+        if (sw_h > work_h - 16 && work_h > 32) sw_h = work_h - 16;
+
+        int nx = work.left + (work_w - sw_w) / 2;
+        int ny = work.top + (work_h - sw_h) / 2;
+        if (nx < work.left + 8) nx = work.left + 8;
+        if (ny < work.top + 8) ny = work.top + 8;
+        SetWindowPos(w->hwnd, NULL, nx, ny, sw_w, sw_h,
                      SWP_NOZORDER | SWP_NOACTIVATE);
     }
 

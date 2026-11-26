@@ -1,4 +1,4 @@
-/* Wada Snap (Windows) — Settings: two panes, Snapping and General, drawn with CUI. */
+/* Wada Snap (Windows) — Settings: Snapping, Workspaces, and General, drawn with CUI. */
 #include "snap_settings.h"
 #include "snap_cui_window.h"
 #include "snap_settings_canvas.h"
@@ -52,6 +52,8 @@ struct snap_settings {
 
     bool want_add_popover;
     char error_banner[192];
+    float gap_draft;
+    bool gap_dirty;
 
     /* Workspaces */
     char ws_selected_id[SNAP_MAX_ID_BYTES];
@@ -561,11 +563,11 @@ static void compose_tray_list(cui_ctx *ui, snap_settings *s, const snap_storage_
 
             cui_reorder_item_begin(ui, pos);
             bool row_hover = cui_rect_contains_pt(s->tray_row_rect[pos], mouse);
-            char row_box[48];
+            char row_box[96];
             snprintf(row_box, sizeof row_box, "tray_row_%s", lay->id);
             cui_box(ui, .id = row_box, .width = CUI_FILL, .dir = CUI_ROW, .align = CUI_ALIGN_CENTER, .gap = 8) {
                 snap_tray_item_thumb_data td = { lay, snap->prefs.light_theme };
-                char cid[64];
+                char cid[96];
                 snprintf(cid, sizeof cid, "t_thumb_%s", lay->id);
                 cui_canvas(ui, cid, CUI_PX(38), CUI_PX(24), snap_paint_tray_item_thumb, &td, sizeof td);
                 cui_text(ui, layout_display_name(lay), .font = CUI_FONT_MEDIUM, .size = 13,
@@ -700,14 +702,25 @@ static const snap_hotkey_row k_hotkeys[] = {
     {"Undo", "Ctrl Alt Z"},
 };
 
+static void flush_gap_draft(snap_settings *s) {
+    if (!s || !s->gap_dirty || !s->agent) return;
+    const snap_storage_snapshot *snap = snap_agent_snapshot(s->agent);
+    if (snap) {
+        snap_tray_config tray = snap->tray;
+        tray.gap_px = floor((double)s->gap_draft + 0.5);
+        snap_agent_save_tray_config(s->agent, &tray, NULL);
+    }
+    s->gap_dirty = false;
+}
+
 static void compose_general(cui_ctx *ui, snap_settings *s, const snap_storage_snapshot *snap) {
     snap_login_status login_st = snap_agent_login_status(s->agent);
     bool login_on = (login_st == SNAP_LOGIN_ENABLED);
     bool login_changed = false;
     bool hotkeys_on = snap->prefs.hotkeys_enabled;
     bool hotkeys_changed = false;
-    float gap_px = (float)snap->tray.gap_px;
-    bool gap_changed = false;
+    if (!s->gap_dirty) s->gap_draft = (float)snap->tray.gap_px;
+    float gap_px = s->gap_draft;
     bool do_export = false, do_import = false;
 
     cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .gap = 10, .scroll_y = true) {
@@ -719,8 +732,8 @@ static void compose_general(cui_ctx *ui, snap_settings *s, const snap_storage_sn
                 snprintf(gap_label, sizeof gap_label, "%.0f px", gap_px);
                 cui_text(ui, gap_label, .size = 13, .color = CUI_COLOR_TEXT_MUTED);
             }
-            if (cui_slider(ui, "##window_gap", &gap_px, 0.0f, 24.0f, .step = 1.0f, .width = CUI_FILL)) {
-                gap_changed = true;
+            if (cui_slider(ui, "##window_gap", &s->gap_draft, 0.0f, 24.0f, .step = 1.0f, .width = CUI_FILL)) {
+                s->gap_dirty = true;
             }
         }
 
@@ -770,10 +783,8 @@ static void compose_general(cui_ctx *ui, snap_settings *s, const snap_storage_sn
         }
     }
 
-    if (gap_changed) {
-        snap_tray_config tray = snap->tray;
-        tray.gap_px = floor((double)gap_px + 0.5);
-        snap_agent_save_tray_config(s->agent, &tray, NULL);
+    if (s->gap_dirty && !cui_mouse_down(ui, CUI_MOUSE_LEFT)) {
+        flush_gap_draft(s);
     }
     if (login_changed) snap_agent_set_login_enabled(s->agent, login_on);
     if (hotkeys_changed) snap_agent_set_hotkeys_enabled(s->agent, hotkeys_on);
@@ -896,7 +907,7 @@ static void compose_workspaces(cui_ctx *ui, snap_settings *s, const snap_storage
                                     .bg = selected ? CUI_COLOR_ACCENT_SUBTLE
                                                    : (row_hover ? CUI_COLOR_HOVER : (cui_color){0})) {
                                 snap_workspace_thumb_data td = { g, snap->prefs.light_theme };
-                                char cid[64];
+                                char cid[96];
                                 snprintf(cid, sizeof cid, "ws_thumb_%s", g->id);
                                 cui_canvas(ui, cid, CUI_PX(38), CUI_PX(24),
                                            snap_paint_workspace_thumb, &td, sizeof td);
@@ -974,14 +985,16 @@ static void compose_workspaces(cui_ctx *ui, snap_settings *s, const snap_storage
                     };
                     cui_canvas_result cres = cui_canvas(ui, "ws_preview_canvas", CUI_FILL, CUI_PX(216),
                                                         snap_paint_workspace_preview, &pd, sizeof pd);
+                    float hit_x = cres.rect.x + cres.mouse.x;
+                    float hit_y = cres.rect.y + cres.mouse.y;
                     if (cres.hovered) {
-                        s->ws_hover_entry = snap_workspace_hit_test(cres.rect, sel_grp, cres.mouse.x, cres.mouse.y);
+                        s->ws_hover_entry = snap_workspace_hit_test(cres.rect, sel_grp, hit_x, hit_y);
                         if (s->ws_hover_entry >= 0) snap_cui_set_cursor_override(IDC_HAND);
                     } else {
                         s->ws_hover_entry = -1;
                     }
                     if (cres.clicked) {
-                        int hit = snap_workspace_hit_test(cres.rect, sel_grp, cres.mouse.x, cres.mouse.y);
+                        int hit = snap_workspace_hit_test(cres.rect, sel_grp, hit_x, hit_y);
                         if (hit >= 0) select_entry_idx = hit;
                     }
 
@@ -1121,6 +1134,8 @@ static void compose_workspaces(cui_ctx *ui, snap_settings *s, const snap_storage
         if (!snap_agent_update_workspace_from_live(s->agent, pending_update, &err)) {
             snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_err_msg(&err));
         } else {
+            s->ws_args_for_idx = -1;
+            s->ws_args_dirty = false;
             s->error_banner[0] = '\0';
         }
         return;
@@ -1207,6 +1222,7 @@ static void settings_compose(cui_ctx *ui, void *user) {
         const char *icons[3] = {CUI_ICON_LAYOUT_DASHBOARD, CUI_ICON_LAYERS, CUI_ICON_SETTINGS};
         if (cui_segmented_ex(ui, "snap_nav", tabs, 3, &s->active_tab,
                              &(cui_segmented_opts){.size = CUI_SIZE_SM, .icons = icons})) {
+            flush_gap_draft(s);
             s->error_banner[0] = '\0';
         }
 
@@ -1222,6 +1238,7 @@ static void settings_compose(cui_ctx *ui, void *user) {
 
 static void settings_on_close(void *user) {
     snap_settings *s = (snap_settings *)user;
+    if (s) flush_gap_draft(s);
     if (s && s->agent) snap_agent_settings_closed(s->agent);
 }
 
@@ -1277,4 +1294,8 @@ void snap_settings_reload(snap_settings *s) {
         snap_cui_window_set_light_theme(s->win, snap->prefs.light_theme);
     }
     snap_cui_window_request_redraw(s->win);
+}
+
+HWND snap_settings_hwnd(const snap_settings *s) {
+    return (s && s->win) ? snap_cui_window_hwnd(s->win) : NULL;
 }

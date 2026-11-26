@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <objbase.h>
 
 #include "snap_agent.h"
 #include "snap_preview.h"
@@ -67,17 +68,24 @@ static int run_doctor(void) {
 
 int main(int argc, char *argv[]) {
     enable_dpi_awareness();
+    HRESULT com_hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    int rc = 0;
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--doctor") == 0) {
-            return run_doctor();
+            rc = run_doctor();
+            goto done;
         }
         if (strcmp(argv[i], "--preview-tray") == 0) {
             if (AttachConsole(ATTACH_PARENT_PROCESS)) {
                 FILE *ignored = NULL;
                 freopen_s(&ignored, "CONOUT$", "w", stdout);
             }
-            return snap_preview_tray_run();
+            rc = snap_preview_tray_run();
+            goto done;
         }
     }
-    return snap_agent_run();
+    rc = snap_agent_run();
+done:
+    if (SUCCEEDED(com_hr)) CoUninitialize();
+    return rc;
 }

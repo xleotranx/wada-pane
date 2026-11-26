@@ -26,6 +26,8 @@
 #define WM_SNAP_TRAY       (WM_APP + 1)
 #define WM_SNAP_INPUT      (WM_APP + 2)
 #define WM_SNAP_ACTIVATE   (WM_APP + 3)
+#define WM_SNAP_EXPORT_CFG (WM_APP + 4)
+#define WM_SNAP_IMPORT_CFG (WM_APP + 5)
 
 #define TIMER_DRAG_TICK         1
 #define TIMER_APPLY_SNAP        2
@@ -108,6 +110,9 @@ struct snap_agent {
 
     uint64_t last_sample_ms;
     bool tick_timer_on;
+    bool modal_dialog_open;
+    bool taskbar_light;
+    snap_login_status login_status;
     char last_status[256];
 };
 
@@ -125,6 +130,21 @@ static bool win32_system_prefers_light(void) {
     return val != 0;
 }
 
+static bool win32_taskbar_prefers_light(void) {
+    HKEY key = NULL;
+    DWORD val = 1, sz = sizeof val;
+    bool found = false;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                      L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                      0, KEY_READ, &key) == ERROR_SUCCESS) {
+        if (RegQueryValueExW(key, L"SystemUsesLightTheme", NULL, NULL, (LPBYTE)&val, &sz) == ERROR_SUCCESS) {
+            found = true;
+        }
+        RegCloseKey(key);
+    }
+    return found ? (val != 0) : win32_system_prefers_light();
+}
+
 static void win32_system_lang(char *out, size_t cap) {
     LANGID lid = GetUserDefaultUILanguage();
     if (PRIMARYLANGID(lid) == LANG_VIETNAMESE) {
@@ -134,10 +154,13 @@ static void win32_system_lang(char *out, size_t cap) {
     }
 }
 
-/* ---- Procedural 2x2 Grid Tray Icon (16x16 32-bit ARGB) ---- */
+/* ---- Procedural 2x2 Grid Tray Icon (SM_CXSMICON 32-bit ARGB) ---- */
 
 static HICON create_grid_icon(bool active, bool light_taskbar) {
-    const int sz = 16;
+    int sz = GetSystemMetrics(SM_CXSMICON);
+    if (sz < 16) sz = 16;
+    if (sz > 64) sz = 64;
+
     BITMAPV5HEADER bi;
     memset(&bi, 0, sizeof bi);
     bi.bV5Size = sizeof bi;
@@ -155,31 +178,40 @@ static HICON create_grid_icon(bool active, bool light_taskbar) {
     HDC hdc = GetDC(NULL);
     HBITMAP color = CreateDIBSection(hdc, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
     ReleaseDC(NULL, hdc);
-    if (!color || !bits) return LoadIconW(NULL, IDI_APPLICATION);
+    if (!color || !bits) return CopyIcon(LoadIconW(NULL, IDI_APPLICATION));
 
     memset(bits, 0, (size_t)(sz * sz) * sizeof(uint32_t));
     uint8_t c = light_taskbar ? 30 : 240;
     uint8_t a = active ? 245 : 110;
-    uint32_t fg = ((uint32_t)a << 24) | ((uint32_t)c << 16) | ((uint32_t)c << 8) | c;
+    uint8_t pc = (uint8_t)(((unsigned)c * a + 127u) / 255u);
+    uint32_t fg = ((uint32_t)a << 24) | ((uint32_t)pc << 16) | ((uint32_t)pc << 8) | pc;
     uint32_t accent = active ? 0xFF2878FAu : fg;
 
-    /* Four 5x5 panes arranged 2x2 with a 2px gutter */
+    int pad = sz / 8;
+    if (pad < 2) pad = 2;
+    int gut = sz / 8;
+    if (gut < 2) gut = 2;
+    int pane = (sz - 2 * pad - gut) / 2;
+    if (pane < 2) pane = 2;
+    int c1 = pad + pane + gut;
+
     const int boxes[4][4] = {
-        { 2, 2, 7, 7 },
-        { 9, 2, 14, 7 },
-        { 2, 9, 7, 14 },
-        { 9, 9, 14, 14 }
+        { pad, pad, pad + pane, pad + pane },
+        { c1,  pad, c1 + pane,  pad + pane },
+        { pad, c1,  pad + pane, c1 + pane },
+        { c1,  c1,  c1 + pane,  c1 + pane }
     };
     for (int b = 0; b < 4; b++) {
         uint32_t col = (b == 0) ? accent : fg;
-        for (int y = boxes[b][1]; y < boxes[b][3]; y++) {
-            for (int x = boxes[b][0]; x < boxes[b][2]; x++) {
+        for (int y = boxes[b][1]; y < boxes[b][3] && y < sz; y++) {
+            for (int x = boxes[b][0]; x < boxes[b][2] && x < sz; x++) {
                 bits[y * sz + x] = col;
             }
         }
     }
 
-    HBITMAP mask = CreateBitmap(sz, sz, 1, 1, NULL);
+    uint8_t mask_bits[64 * 8] = {0};
+    HBITMAP mask = CreateBitmap(sz, sz, 1, 1, mask_bits);
     ICONINFO ii;
     memset(&ii, 0, sizeof ii);
     ii.fIcon = TRUE;
@@ -188,7 +220,7 @@ static HICON create_grid_icon(bool active, bool light_taskbar) {
     HICON hicon = CreateIconIndirect(&ii);
     DeleteObject(color);
     DeleteObject(mask);
-    return hicon ? hicon : LoadIconW(NULL, IDI_APPLICATION);
+    return hicon ? hicon : CopyIcon(LoadIconW(NULL, IDI_APPLICATION));
 }
 
 static void utf8_to_wide(const char *s, WCHAR *out, int cap) {
@@ -364,6 +396,12 @@ static void refresh_overlay_for_drag(snap_agent *ag) {
 static void cancel_active_drag(snap_agent *ag) {
     snap_drag_cancel(&ag->drag);
     ensure_tick_timer(ag, false);
+    if (ag->hwnd) KillTimer(ag->hwnd, TIMER_APPLY_SNAP);
+    if (ag->pending_snap_win) {
+        snap_window_release(ag->pending_snap_win);
+        ag->pending_snap_win = NULL;
+    }
+    ag->has_pending_snap = false;
     if (ag->overlay) snap_overlay_hide_all(ag->overlay);
     if (ag->active_window) {
         snap_window_release(ag->active_window);
@@ -682,8 +720,9 @@ void snap_agent_cancel_workspace_restore(snap_agent *ag) {
 bool snap_agent_capture_workspace(snap_agent *ag, const char *name, char *out_id, size_t out_id_cap, wada_err *err) {
     if (!ag) return false;
     if (ag->snapshot.groups.count >= SNAP_MAX_GROUPS) {
-        wada_err_set(err, WADA_ERR_STATE, "Maximum number of workspaces reached.");
-        agent_show_toast(ag, wada_err_msg(err));
+        const char *msg = "Maximum number of workspaces reached.";
+        wada_err_set(err, WADA_ERR_STATE, "%s", msg);
+        agent_show_toast(ag, msg);
         return false;
     }
 
@@ -717,8 +756,9 @@ bool snap_agent_capture_workspace(snap_agent *ag, const char *name, char *out_id
 
     if (captured <= 0) {
         free(grp);
-        wada_err_set(err, WADA_ERR_STATE, "%s", wada_tr("No open windows to save."));
-        agent_show_toast(ag, wada_err_msg(err));
+        const char *msg = wada_tr("No open windows to save.");
+        wada_err_set(err, WADA_ERR_STATE, "%s", msg);
+        agent_show_toast(ag, msg);
         return false;
     }
 
@@ -763,8 +803,9 @@ bool snap_agent_update_workspace_from_live(snap_agent *ag, const char *group_id,
 
     if (captured <= 0) {
         free(grp);
-        wada_err_set(err, WADA_ERR_STATE, "%s", wada_tr("No open windows to save."));
-        agent_show_toast(ag, wada_err_msg(err));
+        const char *msg = wada_tr("No open windows to save.");
+        wada_err_set(err, WADA_ERR_STATE, "%s", msg);
+        agent_show_toast(ag, msg);
         return false;
     }
 
@@ -804,13 +845,17 @@ bool snap_agent_save_workspace(snap_agent *ag, const snap_group *group, wada_err
         wada_err_set(err, WADA_ERR_INVALID, "Invalid workspace.");
         return false;
     }
+    int idx = find_group_index(ag, group->id);
+    if (idx < 0 && ag->snapshot.groups.count >= SNAP_MAX_GROUPS) {
+        wada_err_set(err, WADA_ERR_STATE, "Maximum number of workspaces reached.");
+        return false;
+    }
     if (ag->storage && snap_storage_save_group(ag->storage, group, err) != WADA_OK) {
         return false;
     }
-    int idx = find_group_index(ag, group->id);
     if (idx >= 0) {
         ag->snapshot.groups.items[idx] = *group;
-    } else if (ag->snapshot.groups.count < SNAP_MAX_GROUPS) {
+    } else {
         ag->snapshot.groups.items[ag->snapshot.groups.count++] = *group;
     }
     snap_settings_reload(ag->settings);
@@ -1016,6 +1061,9 @@ static void show_tray_menu(snap_agent *ag) {
 
 /* ---- Agent Window Proc ---- */
 
+static void do_export_config_interactive(snap_agent *ag);
+static void do_import_config_interactive(snap_agent *ag);
+
 static LRESULT CALLBACK agent_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     snap_agent *ag = (snap_agent *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (msg == WM_NCCREATE) {
@@ -1047,6 +1095,22 @@ static LRESULT CALLBACK agent_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
             snap_agent_open_settings(ag, SNAP_SETTINGS_TAB_SNAPPING);
             return 0;
 
+        case WM_SNAP_EXPORT_CFG:
+            if (!ag->modal_dialog_open) {
+                ag->modal_dialog_open = true;
+                do_export_config_interactive(ag);
+                ag->modal_dialog_open = false;
+            }
+            return 0;
+
+        case WM_SNAP_IMPORT_CFG:
+            if (!ag->modal_dialog_open) {
+                ag->modal_dialog_open = true;
+                do_import_config_interactive(ag);
+                ag->modal_dialog_open = false;
+            }
+            return 0;
+
         case WM_HOTKEY:
             snap_hotkeys_dispatch(ag->hotkeys, wp);
             return 0;
@@ -1058,14 +1122,18 @@ static LRESULT CALLBACK agent_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
 
         case WM_SETTINGCHANGE: {
             bool light = win32_system_prefers_light();
+            bool tb_light = win32_taskbar_prefers_light();
             if (light != ag->snapshot.prefs.light_theme) {
                 ag->snapshot.prefs.light_theme = light;
                 snap_overlay_set_light_theme(ag->overlay, light);
                 snap_settings_reload(ag->settings);
+            }
+            if (tb_light != ag->taskbar_light) {
+                ag->taskbar_light = tb_light;
                 if (ag->icon_active) DestroyIcon(ag->icon_active);
                 if (ag->icon_paused) DestroyIcon(ag->icon_paused);
-                ag->icon_active = create_grid_icon(true, light);
-                ag->icon_paused = create_grid_icon(false, light);
+                ag->icon_active = create_grid_icon(true, tb_light);
+                ag->icon_paused = create_grid_icon(false, tb_light);
                 update_tray_icon(ag);
             }
             return 0;
@@ -1126,8 +1194,7 @@ const char *snap_agent_last_status(const snap_agent *ag) {
     return ag ? ag->last_status : "";
 }
 
-snap_login_status snap_agent_login_status(const snap_agent *ag) {
-    (void)ag;
+static snap_login_status query_login_status_registry(void) {
     HKEY key = NULL;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_READ, &key) != ERROR_SUCCESS) {
         return SNAP_LOGIN_DISABLED;
@@ -1138,6 +1205,10 @@ snap_login_status snap_agent_login_status(const snap_agent *ag) {
     return (rc == ERROR_SUCCESS && type == REG_SZ && sz > 2) ? SNAP_LOGIN_ENABLED : SNAP_LOGIN_DISABLED;
 }
 
+snap_login_status snap_agent_login_status(const snap_agent *ag) {
+    return ag ? ag->login_status : SNAP_LOGIN_DISABLED;
+}
+
 void snap_agent_set_login_enabled(snap_agent *ag, bool enabled) {
     HKEY key = NULL;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kRunKey, 0, KEY_SET_VALUE, &key) == ERROR_SUCCESS) {
@@ -1146,7 +1217,7 @@ void snap_agent_set_login_enabled(snap_agent *ag, bool enabled) {
             DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
             if (n > 0 && n < MAX_PATH) {
                 WCHAR quoted[MAX_PATH + 4];
-                _snwprintf(quoted, MAX_PATH + 4, L"\"%ls\"", exe);
+                swprintf(quoted, MAX_PATH + 4, L"\"%ls\"", exe);
                 RegSetValueExW(key, kRunValue, 0, REG_SZ, (const BYTE *)quoted,
                                (DWORD)((wcslen(quoted) + 1) * sizeof(WCHAR)));
             }
@@ -1155,7 +1226,10 @@ void snap_agent_set_login_enabled(snap_agent *ag, bool enabled) {
         }
         RegCloseKey(key);
     }
-    if (ag) snap_settings_reload(ag->settings);
+    if (ag) {
+        ag->login_status = query_login_status_registry();
+        snap_settings_reload(ag->settings);
+    }
 }
 
 void snap_agent_set_paused(snap_agent *ag, bool paused) {
@@ -1174,11 +1248,24 @@ void snap_agent_set_hotkeys_enabled(snap_agent *ag, bool enabled) {
     if (ag->storage) snap_storage_save_prefs(ag->storage, &ag->snapshot.prefs, NULL);
     sync_hotkeys(ag);
     snap_settings_reload(ag->settings);
+    if (enabled && !ag->snapshot.prefs.paused && ag->hotkeys &&
+        snap_hotkeys_registered_count(ag->hotkeys) < snap_hotkeys_total_count()) {
+        agent_show_toast(ag, wada_tr("Some keyboard shortcuts could not be registered (in use by another app)."));
+    }
 }
 
 bool snap_agent_save_custom_layout(snap_agent *ag, const snap_layout *layout, wada_err *err) {
     if (!ag || !layout) return false;
     if (snap_layout_validate(layout, err) != WADA_OK) return false;
+    int idx = snap_layout_find(&ag->snapshot.layouts, layout->id);
+    if (idx >= 0 && ag->snapshot.layouts.items[idx].builtin) {
+        wada_err_set(err, WADA_ERR_INVALID, "built-in layout %s is read-only", layout->id);
+        return false;
+    }
+    if (idx < 0 && ag->snapshot.layouts.count >= SNAP_MAX_LAYOUTS) {
+        wada_err_set(err, WADA_ERR_STATE, "maximum layout count (%d) reached", SNAP_MAX_LAYOUTS);
+        return false;
+    }
     if (ag->storage && snap_storage_save_layout(ag->storage, layout, err) != WADA_OK) return false;
     if (snap_layout_set_upsert(&ag->snapshot.layouts, layout, err) != WADA_OK) return false;
     snap_settings_reload(ag->settings);
@@ -1250,12 +1337,14 @@ bool snap_agent_save_tray_config(snap_agent *ag, const snap_tray_config *tray, w
     return true;
 }
 
-void snap_agent_export_config_interactive(snap_agent *ag) {
+static void do_export_config_interactive(snap_agent *ag) {
     if (!ag || !ag->storage) return;
+    HWND owner = snap_settings_hwnd(ag->settings);
     WCHAR file[MAX_PATH] = L"wada-snap-config.json";
     OPENFILENAMEW ofn;
     memset(&ofn, 0, sizeof ofn);
     ofn.lStructSize = sizeof ofn;
+    ofn.hwndOwner = owner;
     ofn.lpstrFilter = L"JSON Files (*.json)\0*.json\0All Files (*.*)\0*.*\0";
     ofn.lpstrFile = file;
     ofn.nMaxFile = MAX_PATH;
@@ -1274,12 +1363,14 @@ void snap_agent_export_config_interactive(snap_agent *ag) {
     }
 }
 
-void snap_agent_import_config_interactive(snap_agent *ag) {
+static void do_import_config_interactive(snap_agent *ag) {
     if (!ag || !ag->storage) return;
+    HWND owner = snap_settings_hwnd(ag->settings);
     WCHAR file[MAX_PATH] = {0};
     OPENFILENAMEW ofn;
     memset(&ofn, 0, sizeof ofn);
     ofn.lStructSize = sizeof ofn;
+    ofn.hwndOwner = owner;
     ofn.lpstrFilter = L"JSON Files (*.json)\0*.json\0All Files (*.*)\0*.*\0";
     ofn.lpstrFile = file;
     ofn.nMaxFile = MAX_PATH;
@@ -1302,20 +1393,40 @@ void snap_agent_import_config_interactive(snap_agent *ag) {
     WCHAR wtitle[128], wbody[320];
     utf8_to_wide(wada_tr("Import Wada Snap Configuration?"), wtitle, 128);
     utf8_to_wide(body, wbody, 320);
-    if (MessageBoxW(NULL, wbody, wtitle, MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
+    if (MessageBoxW(owner, wbody, wtitle, MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
 
     if (snap_storage_import_config(ag->storage, utf8, &err) == WADA_OK) {
-        snap_storage_load_snapshot(ag->storage, &ag->snapshot, NULL);
-        ag->snapshot.prefs.light_theme = win32_system_prefers_light();
-        win32_system_lang(ag->snapshot.prefs.lang, sizeof ag->snapshot.prefs.lang);
-        agent_show_toast(ag, wada_tr("Imported configuration."));
+        if (snap_storage_load_snapshot(ag->storage, &ag->snapshot, &err) == WADA_OK) {
+            ag->snapshot.prefs.light_theme = win32_system_prefers_light();
+            win32_system_lang(ag->snapshot.prefs.lang, sizeof ag->snapshot.prefs.lang);
+            sync_input(ag);
+            sync_hotkeys(ag);
+            update_tray_icon(ag);
+            agent_show_toast(ag, wada_tr("Imported configuration."));
+        } else {
+            agent_show_toast(ag, wada_err_msg(&err));
+        }
     } else {
         agent_show_toast(ag, wada_err_msg(&err));
     }
 }
 
+void snap_agent_export_config_interactive(snap_agent *ag) {
+    if (ag && ag->hwnd && !ag->modal_dialog_open) {
+        PostMessageW(ag->hwnd, WM_SNAP_EXPORT_CFG, 0, 0);
+    }
+}
+
+void snap_agent_import_config_interactive(snap_agent *ag) {
+    if (ag && ag->hwnd && !ag->modal_dialog_open) {
+        PostMessageW(ag->hwnd, WM_SNAP_IMPORT_CFG, 0, 0);
+    }
+}
+
 void snap_agent_open_settings(snap_agent *ag, int tab_index) {
-    if (ag && ag->settings) snap_settings_show(ag->settings, tab_index);
+    if (!ag) return;
+    ag->login_status = query_login_status_registry();
+    if (ag->settings) snap_settings_show(ag->settings, tab_index);
 }
 
 void snap_agent_settings_closed(snap_agent *ag) {
@@ -1357,6 +1468,8 @@ int snap_agent_run(void) {
 
     win32_system_lang(ag->snapshot.prefs.lang, sizeof ag->snapshot.prefs.lang);
     ag->snapshot.prefs.light_theme = win32_system_prefers_light();
+    ag->taskbar_light = win32_taskbar_prefers_light();
+    ag->login_status = query_login_status_registry();
     wada_i18n_set_lang_code(ag->snapshot.prefs.lang);
 
     WNDCLASSEXW wc;
@@ -1382,8 +1495,8 @@ int snap_agent_run(void) {
     ag->overlay = snap_overlay_create(ag->snapshot.prefs.light_theme);
     ag->settings = snap_settings_create(ag);
 
-    ag->icon_active = create_grid_icon(true, ag->snapshot.prefs.light_theme);
-    ag->icon_paused = create_grid_icon(false, ag->snapshot.prefs.light_theme);
+    ag->icon_active = create_grid_icon(true, ag->taskbar_light);
+    ag->icon_paused = create_grid_icon(false, ag->taskbar_light);
     add_tray_icon(ag);
 
     ag->input = snap_input_create(ag->hwnd, WM_SNAP_INPUT, agent_input_cb, ag);

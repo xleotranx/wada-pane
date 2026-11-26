@@ -1,4 +1,5 @@
 #include "snap_hotkeys.h"
+#include "wada_log.h"
 
 #include <stdlib.h>
 
@@ -49,6 +50,8 @@ bool snap_hotkeys_start(snap_hotkeys *hk) {
             any = true;
         } else {
             hk->registered[i] = false;
+            WADA_LOGW("hotkeys", "Failed to register hotkey id=%d vk=0x%x (err=%lu)",
+                      (int)k_specs[i].action, (unsigned)k_specs[i].vk, (unsigned long)GetLastError());
         }
     }
     hk->running = any;
@@ -74,6 +77,19 @@ void snap_hotkeys_destroy(snap_hotkeys *hk) {
 
 bool snap_hotkeys_is_running(const snap_hotkeys *hk) {
     return hk && hk->running;
+}
+
+int snap_hotkeys_registered_count(const snap_hotkeys *hk) {
+    if (!hk) return 0;
+    int count = 0;
+    for (int i = 0; i < SNAP_HOTKEY_COUNT; i++) {
+        if (hk->registered[i]) count++;
+    }
+    return count;
+}
+
+int snap_hotkeys_total_count(void) {
+    return SNAP_HOTKEY_COUNT;
 }
 
 void snap_hotkeys_dispatch(snap_hotkeys *hk, WPARAM wParam) {

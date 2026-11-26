@@ -12,7 +12,16 @@
 #include <sys/stat.h>
 
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #include <direct.h>
+#include <wchar.h>
+static bool utf8_to_wide_path(const char *path, WCHAR *out, int cap) {
+    if (!path || !out || cap <= 0) return false;
+    return MultiByteToWideChar(CP_UTF8, 0, path, -1, out, cap) > 0;
+}
 #endif
 /* ABI 2: kv stays the source of truth; kv_fts mirrors text values for search;
  * kv_fts_map remembers the FTS rowid for each key so an update can replace the
@@ -187,7 +196,9 @@ static wada_status index_put(struct wada_store *s, wada_slice key, wada_slice va
 
 static bool make_dir(const char *path) {
 #ifdef _WIN32
-    return _mkdir(path) == 0 || errno == EEXIST;
+    WCHAR wpath[1024] = {0};
+    if (!utf8_to_wide_path(path, wpath, 1024)) return false;
+    return _wmkdir(wpath) == 0 || errno == EEXIST;
 #else
     return mkdir(path, 0755) == 0 || errno == EEXIST;
 #endif
@@ -214,8 +225,10 @@ static bool is_memory_url(const char *url) {
 
 static bool backup_from_today(const char *path) {
 #ifdef _WIN32
+    WCHAR wpath[1024] = {0};
+    if (!utf8_to_wide_path(path, wpath, 1024)) return false;
     struct _stat64 st;
-    if (_stat64(path, &st) != 0) return false;
+    if (_wstat64(wpath, &st) != 0) return false;
     time_t mtime = (time_t)st.st_mtime;
 #else
     struct stat st;
@@ -231,7 +244,12 @@ static bool backup_from_today(const char *path) {
 
 static wada_status vacuum_into(struct wada_store *s, const char *path, wada_err *err) {
     /* VACUUM INTO refuses an existing file: the backup replaces the old copy. */
+#ifdef _WIN32
+    WCHAR wpath[1024] = {0};
+    if (utf8_to_wide_path(path, wpath, 1024)) _wremove(wpath);
+#else
     remove(path);
+#endif
     char *sql = sqlite3_mprintf("VACUUM INTO %Q", path);
     if (!sql) return wada_err_set(err, WADA_ERR_NOMEM, "backup: out of memory");
     wada_status st = exec_sql(s->db, sql, err);

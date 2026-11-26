@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <shellscalingapi.h>
 
 #include "snap_overlay.h"
 
@@ -130,24 +131,8 @@ static bool surface_ensure_size(layered_surface *s, int w, int h) {
     return true;
 }
 
-static void premultiply_bgra(uint8_t *px, int w, int h) {
-    size_t count = (size_t)w * (size_t)h;
-    for (size_t i = 0; i < count; i++) {
-        uint8_t a = px[3];
-        if (a == 0) {
-            px[0] = px[1] = px[2] = 0;
-        } else if (a < 255) {
-            px[0] = (uint8_t)(((unsigned)px[0] * a + 127u) / 255u);
-            px[1] = (uint8_t)(((unsigned)px[1] * a + 127u) / 255u);
-            px[2] = (uint8_t)(((unsigned)px[2] * a + 127u) / 255u);
-        }
-        px += 4;
-    }
-}
-
 static void surface_present(layered_surface *s, int x, int y, int w, int h) {
     if (!s->hwnd || !s->mem_dc || !s->pixels) return;
-    premultiply_bgra(s->pixels, w, h);
 
     POINT dst = { x, y };
     SIZE sz = { w, h };
@@ -185,18 +170,45 @@ static inline cui_corners rad(float r) {
     return c;
 }
 
-static void render_begin(snap_overlay *ov, int w, int h) {
+static float overlay_scale_at(int x, int y) {
+    typedef HRESULT (WINAPI *GetDpiForMonitorFn)(HMONITOR, MONITOR_DPI_TYPE, UINT *, UINT *);
+    static GetDpiForMonitorFn pGetDpiForMonitor = NULL;
+    static bool resolved = false;
+    if (!resolved) {
+        resolved = true;
+        HMODULE shcore = LoadLibraryW(L"shcore.dll");
+        if (shcore) {
+            pGetDpiForMonitor = (GetDpiForMonitorFn)(void *)GetProcAddress(shcore, "GetDpiForMonitor");
+        }
+    }
+    if (pGetDpiForMonitor) {
+        POINT pt = { x, y };
+        HMONITOR hmon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+        UINT dx = 96, dy = 96;
+        if (hmon && SUCCEEDED(pGetDpiForMonitor(hmon, MDT_EFFECTIVE_DPI, &dx, &dy)) && dx > 0) {
+            float sc = (float)dx / 96.0f;
+            return sc >= 1.0f ? sc : 1.0f;
+        }
+    }
+    HDC hdc = GetDC(NULL);
+    int dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSX) : 96;
+    if (hdc) ReleaseDC(NULL, hdc);
+    float sc = dpi > 0 ? (float)dpi / 96.0f : 1.0f;
+    return sc >= 1.0f ? sc : 1.0f;
+}
+
+static void render_begin(snap_overlay *ov, int pw, int ph, float scale) {
+    if (scale < 1.0f) scale = 1.0f;
     cui_set_theme(ov->ui, ov->light_theme ? CUI_THEME_LIGHT : CUI_THEME_DARK);
     cui_theme *t = cui_theme_get(ov->ui);
     if (t) t->colors[CUI_TOKEN_BACKGROUND] = rgba(0, 0, 0, 0);
-    cui_set_viewport(ov->ui, (float)w, (float)h, 1.0f);
+    cui_set_viewport(ov->ui, (float)pw / scale, (float)ph / scale, scale);
     cui_begin_frame(ov->ui, 0.016f);
 }
 
 static void render_end(snap_overlay *ov, layered_surface *s) {
     cui_end_frame(ov->ui);
     const cui_draw_data *dd = cui_get_draw_data(ov->ui);
-    memset(s->pixels, 0, (size_t)s->w * (size_t)s->h * 4u);
     cui_sw_render(ov->sw, dd, s->pixels, s->w, s->h, s->w * 4, CUI_SW_BGRA);
 }
 
@@ -217,9 +229,12 @@ snap_overlay *snap_overlay_create(bool light_theme) {
     ov->ui = cui_create(&desc);
     if (!ov->ui) { cui_sw_destroy(ov->sw); free(ov); return NULL; }
 
-    surface_init(&ov->dest, ov, HWND_TOPMOST);
-    surface_init(&ov->tray, ov, HWND_TOPMOST);
-    surface_init(&ov->toast, ov, HWND_TOPMOST);
+    if (!surface_init(&ov->dest, ov, HWND_TOPMOST) ||
+        !surface_init(&ov->tray, ov, HWND_TOPMOST) ||
+        !surface_init(&ov->toast, ov, HWND_TOPMOST)) {
+        snap_overlay_destroy(ov);
+        return NULL;
+    }
     return ov;
 }
 
@@ -258,7 +273,7 @@ void snap_overlay_show_tray(snap_overlay *ov,
     double ox = geom->panel_rect.x;
     double oy = geom->panel_rect.y;
 
-    render_begin(ov, w, h);
+    render_begin(ov, w, h, 1.0f);
 
     /* Translucent glass pill background + crisp rim */
     cui_color glass_bg = light ? rgba(248, 250, 253, 232) : rgba(24, 27, 34, 232);
@@ -319,10 +334,12 @@ void snap_overlay_show_tray(snap_overlay *ov,
             int li = snap_layout_find(layouts, tab->layout_id);
             if (li >= 0 && layouts->items[li].name[0]) {
                 const char *title = layouts->items[li].name;
+                cui_push_clip(ov->ui, rr);
                 cui_draw_text(ov->ui, CUI_FONT_MEDIUM, 10.0f,
                               (cui_vec2){ rr.x + 5.0f, rr.y + 2.0f },
                               hovered ? rgba(255, 255, 255, 255) : rear_txt,
                               title, (int)strlen(title));
+                cui_pop_clip(ov->ui);
             }
         }
     }
@@ -343,17 +360,20 @@ void snap_overlay_show_destination(snap_overlay *ov, snap_rect dest_rect) {
     int h = (int)llround(dest_rect.h);
     if (!surface_ensure_size(&ov->dest, w, h)) return;
 
+    float sc = overlay_scale_at(x + w / 2, y + h / 2);
+    float lw = (float)w / sc;
+    float lh = (float)h / sc;
     bool light = ov->light_theme;
-    render_begin(ov, w, h);
+    render_begin(ov, w, h, sc);
 
     cui_color tint = light ? rgba(30, 118, 250, 44) : rgba(62, 148, 255, 56);
     cui_color border = light ? rgba(26, 112, 245, 224) : rgba(108, 184, 255, 236);
     cui_color inner = rgba(255, 255, 255, light ? 115 : 48);
 
-    cui_draw_rect_border(ov->ui, (cui_rect){ 1.5f, 1.5f, (float)w - 3.0f, (float)h - 3.0f },
+    cui_draw_rect_border(ov->ui, (cui_rect){ 1.5f, 1.5f, lw - 3.0f, lh - 3.0f },
                          rad(12.0f), tint, border, 2.0f);
-    if (w > 12 && h > 12) {
-        cui_draw_rect_border(ov->ui, (cui_rect){ 3.5f, 3.5f, (float)w - 7.0f, (float)h - 7.0f },
+    if (lw > 12.0f && lh > 12.0f) {
+        cui_draw_rect_border(ov->ui, (cui_rect){ 3.5f, 3.5f, lw - 7.0f, lh - 7.0f },
                              rad(10.0f), rgba(0, 0, 0, 0), inner, 1.0f);
     }
 
@@ -380,29 +400,42 @@ void snap_overlay_hide_all(snap_overlay *ov) {
 void snap_overlay_show_toast(snap_overlay *ov, const char *message, snap_rect visible_frame) {
     if (!ov || !message || !message[0]) return;
     int len = (int)strlen(message);
-    int w = len * 7 + 44;
-    if (w < 200) w = 200;
-    if (w > 540) w = 540;
-    int h = 40;
+    int cx = (int)llround(visible_frame.x + visible_frame.w * 0.5);
+    int cy = (int)llround(visible_frame.y + visible_frame.h * 0.5);
+    float sc = overlay_scale_at(cx, cy);
+
+    cui_set_viewport(ov->ui, 540.0f, 40.0f, sc);
+    cui_text_metrics tm = cui_measure_text(ov->ui, CUI_FONT_MEDIUM, 13.0f, message, len);
+    float lw = ceilf(tm.width) + 36.0f;
+    if (lw < 200.0f) lw = 200.0f;
+    if (lw > 540.0f) lw = 540.0f;
+    float lh = 40.0f;
+
+    int w = (int)llroundf(lw * sc);
+    int h = (int)llroundf(lh * sc);
     int x = (int)llround(visible_frame.x + (visible_frame.w - (double)w) * 0.5);
-    int y = (int)llround(visible_frame.y + visible_frame.h - (double)h - 28.0);
+    int y = (int)llround(visible_frame.y + visible_frame.h - (double)h - 28.0 * (double)sc);
     if (!surface_ensure_size(&ov->toast, w, h)) return;
 
     bool light = ov->light_theme;
-    render_begin(ov, w, h);
+    render_begin(ov, w, h, sc);
 
     cui_color bg = light ? rgba(250, 252, 255, 240) : rgba(26, 30, 38, 240);
     cui_color rim = light ? rgba(15, 23, 42, 34) : rgba(255, 255, 255, 44);
     cui_color fg = light ? rgba(18, 24, 34, 245) : rgba(241, 245, 249, 245);
-    cui_draw_rect_border(ov->ui, (cui_rect){ 0.5f, 0.5f, (float)w - 1.0f, (float)h - 1.0f },
+    cui_draw_rect_border(ov->ui, (cui_rect){ 0.5f, 0.5f, lw - 1.0f, lh - 1.0f },
                          rad(14.0f), bg, rim, 1.0f);
+    cui_push_clip(ov->ui, (cui_rect){ 12.0f, 0.0f, lw - 24.0f, lh });
     cui_draw_text(ov->ui, CUI_FONT_MEDIUM, 13.0f, (cui_vec2){ 18.0f, 11.0f }, fg, message, len);
+    cui_pop_clip(ov->ui);
 
     render_end(ov, &ov->toast);
     surface_present(&ov->toast, x, y, w, h);
 
-    KillTimer(ov->toast.hwnd, SNAP_TOAST_TIMER_ID);
-    SetTimer(ov->toast.hwnd, SNAP_TOAST_TIMER_ID, 2500, NULL);
+    if (ov->toast.hwnd) {
+        KillTimer(ov->toast.hwnd, SNAP_TOAST_TIMER_ID);
+        SetTimer(ov->toast.hwnd, SNAP_TOAST_TIMER_ID, 2500, NULL);
+    }
 }
 
 void snap_overlay_hide_toast(snap_overlay *ov) {

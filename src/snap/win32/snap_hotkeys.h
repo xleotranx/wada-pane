@@ -29,6 +29,8 @@ void snap_hotkeys_destroy(snap_hotkeys *hk);
 bool snap_hotkeys_start(snap_hotkeys *hk);
 void snap_hotkeys_stop(snap_hotkeys *hk);
 bool snap_hotkeys_is_running(const snap_hotkeys *hk);
+int snap_hotkeys_registered_count(const snap_hotkeys *hk);
+int snap_hotkeys_total_count(void);
 
 /* Call from target_hwnd WndProc on WM_HOTKEY. */
 void snap_hotkeys_dispatch(snap_hotkeys *hk, WPARAM wParam);
