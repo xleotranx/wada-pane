@@ -3,8 +3,27 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Wada Snap — Native macOS Window Snapping</title>
-  <meta name="description" content="A lightweight, native macOS menu-bar window snapping utility built in C99, AppKit, CUI 1.4.0, and SQLite." />
+  <title>Wada Snap — Put every window in its place.</title>
+  <meta name="description" content="Wada Snap is a quiet menu-bar app for Mac that puts every window exactly where you want it. Drag a window to the top of the screen, choose a layout, and it snaps into place." />
+  <meta name="color-scheme" content="light dark" />
+  <script>
+    (() => {
+      const root = document.documentElement;
+      root.classList.add('js');
+      let saved = null;
+      try { saved = localStorage.getItem('wada-theme'); } catch {}
+      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      root.setAttribute('data-theme', saved === 'dark' || saved === 'light' ? saved : (prefersDark ? 'dark' : 'light'));
+      window.addEventListener('error', () => {
+        document.querySelectorAll('.reveal').forEach((el) => el.classList.add('is-in'));
+      });
+    })();
+  </script>
+  <noscript>
+    <style>
+      .studio-tabs, .studio-shell, .theme-toggle, .stage-pill, .stage-hud { display: none !important; }
+    </style>
+  </noscript>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -332,8 +351,8 @@
     }
     .spec-item strong {
       display: block;
-      font-family: var(--font-mono);
-      font-size: 14px;
+      font-family: var(--font-display);
+      font-size: 15px;
       font-weight: 600;
       color: var(--ink);
       letter-spacing: -0.02em;
@@ -376,6 +395,7 @@
     .tl--r { background: #ff5f57; }
     .tl--y { background: #febc2e; }
     .tl--g { background: #28c840; }
+    .stage-caption { margin-left: 8px; font-weight: 600; }
 
     .stage-pill {
       font-family: var(--font-mono);
@@ -412,31 +432,6 @@
         linear-gradient(150deg, #0d121d 0%, #141c2c 52%, #0c1018 100%);
     }
 
-    /* 64pt Top Trigger Zone Indicator */
-    .trigger-zone-band {
-      position: absolute;
-      top: 26px;
-      left: 0;
-      right: 0;
-      height: 54px;
-      border-bottom: 1px dashed rgba(29, 104, 236, 0.28);
-      background: linear-gradient(180deg, rgba(29, 104, 236, 0.08), transparent);
-      pointer-events: none;
-      opacity: 0;
-      transition: opacity 0.25s var(--ease-quart);
-      display: flex;
-      align-items: flex-end;
-      justify-content: flex-end;
-      padding: 4px 12px;
-      font-family: var(--font-mono);
-      font-size: 9.5px;
-      color: var(--blue);
-      z-index: 8;
-    }
-    .mac-desktop.is-dragging-mode .trigger-zone-band {
-      opacity: 1;
-    }
-
     /* macOS Menu Bar */
     .mac-menubar {
       position: absolute;
@@ -463,31 +458,32 @@
     .mb-side { display: flex; align-items: center; gap: 11px; }
     .mb-dim { font-weight: 500; opacity: 0.65; }
 
-    /* EXACT WADA SNAP FROSTED TRAY (from snap_overlay.m: zones drawn straight on the glass!) */
+    /* FROSTED TRAY — four named layouts, pinned open in the hero */
     .wada-tray {
       position: absolute;
-      top: 34px;
+      top: 32px;
       left: 50%;
       transform: translate(-50%, -22px) scale(0.96);
       opacity: 0;
       pointer-events: none;
       z-index: 40;
-      display: flex;
-      align-items: center;
+      width: min(452px, calc(100% - 24px));
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 12px;
-      padding: 10px 14px;
+      padding: 10px 12px 9px;
       border-radius: 16px;
-      background: rgba(255, 255, 255, 0.72);
-      backdrop-filter: blur(24px) saturate(1.5);
-      -webkit-backdrop-filter: blur(24px) saturate(1.5);
-      border: 1px solid rgba(0, 0, 0, 0.10);
-      box-shadow: 0 16px 38px -10px rgba(15, 21, 35, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+      background: rgba(250, 252, 255, 0.92);
+      backdrop-filter: blur(30px) saturate(1.6);
+      -webkit-backdrop-filter: blur(30px) saturate(1.6);
+      border: 1px solid rgba(15, 23, 42, 0.14);
+      box-shadow: 0 18px 42px -12px rgba(15, 21, 35, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.9);
       transition: transform 0.4s var(--ease-expo), opacity 0.26s var(--ease-quart);
     }
     html[data-theme="dark"] .wada-tray {
-      background: rgba(28, 33, 44, 0.76);
+      background: rgba(16, 21, 30, 0.90);
       border-color: rgba(255, 255, 255, 0.16);
-      box-shadow: 0 20px 44px -10px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+      box-shadow: 0 20px 44px -10px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.12);
     }
     .wada-tray.is-visible {
       transform: translate(-50%, 0) scale(1);
@@ -495,29 +491,48 @@
       pointer-events: auto;
     }
 
-    /* No outer box around each layout — drawn straight on the glass! */
+    .tray-cell {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+    .tray-label {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      transition: color 0.18s var(--ease-quart);
+    }
+    .tray-cell:hover .tray-label,
+    .tray-cell.is-hot .tray-label {
+      color: var(--blue);
+    }
+
     .tray-group {
       display: grid;
       gap: 3px;
-      width: 78px;
-      height: 48px;
+      width: 100%;
+      height: 46px;
     }
     .tray-group--halves { grid-template-columns: 1fr 1fr; }
     .tray-group--thirds { grid-template-columns: 1fr 1fr 1fr; }
     .tray-group--mainside { grid-template-columns: 1.65fr 1fr; grid-template-rows: 1fr 1fr; }
     .tray-group--quarters { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
 
-    /* Exact snap_overlay.m tile colors */
     .tray-tile {
       border-radius: 5px;
-      background: rgba(0, 0, 0, 0.07);
-      border: 1px solid rgba(0, 0, 0, 0.16);
+      background: rgba(15, 35, 60, 0.12);
+      border: 1px solid rgba(15, 35, 60, 0.26);
       cursor: pointer;
       transition: background-color 0.18s var(--ease-quart), border-color 0.18s var(--ease-quart), transform 0.22s var(--ease-expo);
     }
     html[data-theme="dark"] .tray-tile {
-      background: rgba(255, 255, 255, 0.10);
-      border-color: rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 255, 255, 0.30);
     }
     .tray-tile:hover,
     .tray-tile.is-hot {
@@ -536,14 +551,12 @@
     .dest-preview {
       position: absolute;
       border-radius: 14px;
-      background: rgba(31, 117, 250, 0.14);
-      border: 2px solid rgba(26, 112, 245, 0.88);
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45);
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
+      background: rgba(31, 117, 250, 0.08);
+      border: 2px solid rgba(26, 112, 245, 0.9);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4);
       pointer-events: none;
       opacity: 0;
-      z-index: 16;
+      z-index: 30;
       transition: left 0.34s var(--ease-expo), top 0.34s var(--ease-expo), width 0.34s var(--ease-expo), height 0.34s var(--ease-expo), opacity 0.2s var(--ease-quart);
     }
     html[data-theme="dark"] .dest-preview {
@@ -552,6 +565,20 @@
       box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
     }
     .dest-preview.is-visible { opacity: 1; }
+    .dest-label {
+      position: absolute;
+      bottom: 9px;
+      left: 9px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: var(--blue);
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      box-shadow: 0 4px 12px -4px rgba(15, 21, 35, 0.35);
+    }
 
     /* Simulated macOS Windows */
     .sim-win {
@@ -565,15 +592,10 @@
       flex-direction: column;
       z-index: 20;
     }
-    html[data-theme="dark"] .sim-win:not(.sim-win--term) {
+    html[data-theme="dark"] .sim-win {
       background: #1b202b;
       border-color: rgba(255, 255, 255, 0.12);
       color: #f1f5f9;
-    }
-    .sim-win--term {
-      background: #121621;
-      border-color: rgba(255, 255, 255, 0.14);
-      color: #e2e8f0;
     }
     .sim-win.is-anim {
       transition: left 0.48s var(--ease-expo), top 0.48s var(--ease-expo), width 0.48s var(--ease-expo), height 0.48s var(--ease-expo), box-shadow 0.25s var(--ease-quart);
@@ -587,6 +609,7 @@
     .sim-win-bar {
       height: 32px;
       padding: 0 11px;
+      gap: 6px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -594,32 +617,153 @@
       background: rgba(244, 246, 250, 0.94);
       flex-shrink: 0;
     }
-    html[data-theme="dark"] .sim-win:not(.sim-win--term) .sim-win-bar {
+    html[data-theme="dark"] .sim-win .sim-win-bar {
       background: #222836;
       border-bottom-color: rgba(255, 255, 255, 0.08);
     }
-    .sim-win--term .sim-win-bar {
-      background: #1a2030;
-      border-bottom-color: rgba(255, 255, 255, 0.08);
+    .sim-win-bar.is-draggable {
       cursor: grab;
+      touch-action: none;
     }
-    .sim-win--term .sim-win-bar:active { cursor: grabbing; }
+    .sim-win-bar.is-draggable:active { cursor: grabbing; }
     .sim-win-title {
+      min-width: 0;
+      max-width: 64%;
       font-size: 11px;
       font-weight: 600;
       color: #64748b;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
-    .sim-win--term .sim-win-title { color: #94a3b8; }
+    html[data-theme="dark"] .sim-win-title { color: #94a3b8; }
 
-    .drag-badge {
-      font-family: var(--font-mono);
-      font-size: 9.5px;
-      font-weight: 600;
-      padding: 2px 7px;
-      border-radius: 5px;
-      background: rgba(72, 152, 255, 0.22);
-      color: #82b8ff;
+    /* Realistic window contents — a page and an inbox, not source code */
+    .sim-win--doc {
+      left: 6%;
+      top: 29%;
+      width: 48%;
+      height: 60%;
+      background: #fffdf9;
     }
+    html[data-theme="dark"] .sim-win--doc { background: #1b202b; }
+
+    .doc-body {
+      padding: 18px 20px;
+      font-size: 10.5px;
+      line-height: 1.55;
+      color: #475569;
+      display: flex;
+      flex-direction: column;
+    }
+    .doc-kicker {
+      font-family: var(--font-mono);
+      font-size: 8px;
+      font-weight: 600;
+      letter-spacing: 0.13em;
+      text-transform: uppercase;
+      color: var(--blue);
+      margin-bottom: 7px;
+    }
+    .doc-title {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+      line-height: 1.05;
+      color: #0f1523;
+      margin-bottom: 3px;
+    }
+    .doc-meta {
+      font-family: var(--font-mono);
+      font-size: 8.5px;
+      color: #94a3b8;
+      margin-bottom: 12px;
+    }
+    .doc-body p { margin-bottom: 7px; }
+    .doc-body .doc-rule {
+      height: 1px;
+      background: #e7ebf2;
+      margin: 8px 0 10px;
+    }
+    .doc-body ul {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .doc-body li {
+      position: relative;
+      padding-left: 13px;
+    }
+    .doc-body li::before {
+      content: "";
+      position: absolute;
+      left: 2px;
+      top: 6px;
+      width: 4px;
+      height: 4px;
+      border-radius: 50%;
+      background: var(--blue);
+    }
+    html[data-theme="dark"] .doc-body { color: #cbd5e1; }
+    html[data-theme="dark"] .doc-title { color: #f1f5f9; }
+    html[data-theme="dark"] .doc-meta { color: #64748b; }
+    html[data-theme="dark"] .doc-body .doc-rule { background: #2a2f3b; }
+
+    .sim-win--mail {
+      left: 54%;
+      top: 26%;
+      width: 42%;
+      height: 66%;
+      z-index: 12;
+      background: #f7f9fc;
+    }
+    html[data-theme="dark"] .sim-win--mail { background: #171d28; }
+    .mail-body { padding: 7px 8px; }
+    .mail-row {
+      display: grid;
+      grid-template-columns: 7px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 8px;
+      border-radius: 7px;
+      font-size: 10px;
+      color: #475569;
+    }
+    .mail-row + .mail-row { border-top: 1px solid rgba(15, 21, 35, 0.07); }
+    .mail-row.is-unread { background: rgba(29, 104, 236, 0.08); }
+    .mail-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--blue);
+    }
+    .mail-row:not(.is-unread) .mail-dot { background: transparent; }
+    .mail-from {
+      display: block;
+      font-weight: 600;
+      color: #0f1523;
+      font-size: 10.5px;
+    }
+    .mail-sub {
+      display: block;
+      font-size: 9px;
+      color: #64748b;
+      margin-top: 1px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .mail-time {
+      font-family: var(--font-mono);
+      font-size: 8px;
+      color: #94a3b8;
+    }
+    html[data-theme="dark"] .mail-row { color: #cbd5e1; }
+    html[data-theme="dark"] .mail-row + .mail-row { border-top-color: rgba(255, 255, 255, 0.08); }
+    html[data-theme="dark"] .mail-row.is-unread { background: rgba(72, 152, 255, 0.12); }
+    html[data-theme="dark"] .mail-from { color: #f1f5f9; }
+    html[data-theme="dark"] .mail-sub { color: #94a3b8; }
     .sim-win-body {
       padding: 13px 15px;
       flex: 1;
@@ -729,6 +873,87 @@
       box-shadow: 0 2px 8px rgba(15, 21, 35, 0.1);
     }
 
+    .noscript-note {
+      margin: 0 0 16px;
+      padding: 12px 16px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--bg-elevated);
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+    .section-sub {
+      margin-top: 10px;
+      max-width: 52ch;
+      font-size: 15px;
+      line-height: 1.55;
+      color: var(--ink-muted);
+    }
+    .reasons {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .reason {
+      padding: 26px 24px;
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      background: var(--bg-elevated);
+    }
+    .reason-icon {
+      width: 26px;
+      height: 26px;
+      color: var(--blue);
+      margin-bottom: 18px;
+    }
+    .reason h3 {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+    }
+    .reason p {
+      margin-top: 8px;
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--ink-muted);
+    }
+    .made-for {
+      display: flex;
+      align-items: center;
+      gap: 12px 28px;
+      flex-wrap: wrap;
+      margin-top: 18px;
+      padding: 14px 18px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--bg-elevated);
+    }
+    .made-for-label {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--ink);
+    }
+    .made-for ul {
+      display: flex;
+      align-items: center;
+      gap: 10px 24px;
+      flex-wrap: wrap;
+      list-style: none;
+    }
+    .made-for li {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+    .made-for-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--blue);
+    }
     .studio-shell {
       border-radius: 22px;
       background: var(--bg-elevated);
@@ -1370,6 +1595,7 @@
       gap: 20px;
     }
     .install-card {
+      min-width: 0;
       border-radius: 22px;
       background: var(--bg-elevated);
       border: 1px solid var(--border-strong);
@@ -1393,6 +1619,108 @@
       font-size: 26px;
       font-weight: 700;
       letter-spacing: -0.04em;
+    }
+    .install-single {
+      max-width: 880px;
+      margin: 0 auto;
+    }
+    .install-card--single {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      align-items: center;
+      gap: 36px;
+    }
+    .install-main { min-width: 0; }
+    .install-steps {
+      list-style: none;
+      counter-reset: install-step;
+      display: flex;
+      flex-direction: column;
+      gap: 13px;
+      margin-top: 22px;
+    }
+    .install-steps li {
+      counter-increment: install-step;
+      position: relative;
+      padding-left: 34px;
+      font-size: 13px;
+      line-height: 1.55;
+      color: var(--ink-muted);
+    }
+    .install-steps li::before {
+      content: counter(install-step);
+      position: absolute;
+      left: 0;
+      top: -1px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: var(--blue-tint);
+      color: var(--blue);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .install-steps li span {
+      display: block;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+      margin-bottom: 1px;
+    }
+    .install-note {
+      margin-top: 18px;
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--ink-muted);
+    }
+    .install-download {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+    }
+    .zip-link {
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      text-align: center;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .zip-link:hover { color: var(--ink); }
+    .dev-details {
+      margin-top: 16px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--bg-elevated);
+      overflow: hidden;
+    }
+    .dev-details summary {
+      padding: 14px 18px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .dev-details summary::-webkit-details-marker { display: none; }
+    .dev-details summary::after { content: '+'; font-size: 16px; }
+    .dev-details[open] summary::after { content: '×'; }
+    .dev-details .copy-code-wrap { margin: 0 16px 16px; }
+    .download-meta {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      line-height: 1.55;
+      letter-spacing: 0.01em;
+      color: var(--ink-muted);
+      text-align: center;
     }
     .pill-tag {
       font-family: var(--font-mono);
@@ -1514,13 +1842,14 @@
     }
     .footer-links a:hover { color: var(--ink); }
 
-    /* Reveals */
-    .reveal {
+    /* Reveals: visible by default; only the JS-enabled page opts into the animation */
+    .reveal { opacity: 1; transform: none; }
+    html.js .reveal {
       opacity: 0;
       transform: translateY(18px);
       transition: opacity 0.7s var(--ease-expo), transform 0.7s var(--ease-expo);
     }
-    .reveal.is-in { opacity: 1; transform: translateY(0); }
+    html.js .reveal.is-in { opacity: 1; transform: translateY(0); }
 
     /* Responsive */
     @media (max-width: 1080px) {
@@ -1542,13 +1871,97 @@
       .ws-list { flex-direction: row; flex-wrap: wrap; }
     }
     @media (max-width: 720px) {
+      .nav-wrap { padding: 0 12px; }
+      .nav-bar { height: 54px; padding: 0 8px 0 10px; border-radius: 14px; gap: 8px; }
+      .brand { font-size: 16px; gap: 8px; }
       .nav-links { display: none; }
-      .bento, .faq-grid, .stack-pills {
+      .theme-toggle { width: 34px; padding: 0; justify-content: center; }
+      #themeLabel { display: none; }
+      .hero { padding-top: 28px; gap: 32px; }
+      .hero-cta-row .btn { flex: 1 1 100%; }
+      .hero-specs { gap: 10px; }
+      .spec-item span { font-size: 11px; }
+
+      .bento, .faq-grid, .stack-pills, .reasons {
         grid-template-columns: 1fr;
       }
       .bento-tile--wide { grid-column: span 1; }
       .cta-banner { padding: 40px 24px; }
-      .hero { padding-top: 32px; }
+
+      /* Stage: shorter chrome, a 2x2 tray, one window */
+      .stage-topbar { height: 36px; padding: 0 10px; font-size: 11px; }
+      .mac-desktop { aspect-ratio: auto; min-height: 0; height: 400px; }
+      .wada-tray {
+        grid-template-columns: 1fr 1fr;
+        width: calc(100% - 16px);
+        gap: 8px;
+        padding: 8px 10px;
+        top: 30px;
+      }
+      .tray-cell { gap: 4px; }
+      .tray-label { font-size: 8px; letter-spacing: 0.1em; }
+      .tray-group { height: 44px; }
+      .sim-win--mail { display: none; }
+      .sim-win--doc {
+        left: 5%;
+        top: 50%;
+        width: 90%;
+        height: 35%;
+      }
+      .doc-body { padding: 12px 14px; }
+      .doc-kicker { font-size: 7px; margin-bottom: 4px; }
+      .doc-title { font-size: 17px; }
+      .doc-meta { font-size: 7.5px; margin-bottom: 7px; }
+      .doc-body p, .doc-body li { font-size: 8.5px; line-height: 1.45; }
+      .doc-body p:nth-of-type(2),
+      .doc-body .doc-rule,
+      .doc-body ul { display: none; }
+      .stage-hud {
+        white-space: normal;
+        width: calc(100% - 20px);
+        max-width: none;
+        justify-content: center;
+        text-align: center;
+        border-radius: 12px;
+        padding: 6px 10px;
+        font-size: 10px;
+        line-height: 1.35;
+        bottom: 9px;
+      }
+      .stage-hud .hud-tag { font-size: 9px; }
+
+      /* Studio tabs: one scrollable row, no wrapping */
+      .studio-tabs {
+        display: flex;
+        width: 100%;
+        overflow-x: auto;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+      }
+      .studio-tabs::-webkit-scrollbar { display: none; }
+      .studio-tab {
+        flex: 0 0 auto;
+        white-space: nowrap;
+        height: 34px;
+        padding: 0 12px;
+        font-size: 12.5px;
+      }
+
+      /* Download */
+      .install-grid > * { min-width: 0; }
+      .install-card { padding: 24px; }
+      .install-card--single { grid-template-columns: 1fr; gap: 26px; }
+      .install-top { flex-direction: column; align-items: flex-start; gap: 8px; }
+      .install-card h3 { font-size: 24px; }
+      .install-card .btn {
+        white-space: normal;
+        height: auto;
+        min-height: 48px;
+        padding: 12px 18px;
+        text-align: center;
+        line-height: 1.25;
+      }
+      .download-meta { font-size: 10.5px; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
@@ -1556,7 +1969,7 @@
         transition-duration: 0.01ms !important;
         scroll-behavior: auto !important;
       }
-      .reveal { opacity: 1; transform: none; }
+      html.js .reveal, .reveal { opacity: 1; transform: none; }
     }
   </style>
 </head>
@@ -1587,10 +2000,10 @@
       </a>
 
       <nav class="nav-links" aria-label="Primary">
-        <a href="#studio">Snap Studio</a>
-        <a href="#architecture">Architecture</a>
-        <a href="#install">Install</a>
-        <a href="#faq">FAQ</a>
+        <a href="#studio">Try it</a>
+        <a href="#why">Why Wada Snap</a>
+        <a href="#install">Download</a>
+        <a href="#faq">Questions</a>
       </nav>
 
       <div class="nav-actions">
@@ -1611,36 +2024,36 @@
       <div>
         <div class="hero-kicker">
           <span class="kicker-dot" aria-hidden="true"></span>
-          <span>C99 · AppKit · SQLite · arm64</span>
+          <span>For macOS · Apple Silicon</span>
         </div>
 
         <h1 class="hero-title">
-          Snap windows <span class="accent-word">at native speed.</span>
+          Put every window <span class="accent-word">in its place.</span>
         </h1>
 
         <p class="hero-desc">
-          A quiet macOS menu-bar utility. Drag a window to the top 64pt edge to summon the frosted layout tray, edit zones on a 12×12 screen canvas, or snap from anywhere with one chord.
+          Wada Snap lives in your menu bar. Drag a window to the top of the screen, choose a layout, and it lands exactly where you want — in the apps you already use. No account, no clutter, nothing new to learn.
         </p>
 
         <div class="hero-cta-row">
           <a href="./dist/Wada-Snap-0.1.0-arm64.dmg" class="btn btn--primary btn--lg" download>
-            Download DMG <span class="arr">→</span>
+            Download for Mac <span class="arr">→</span>
           </a>
-          <a href="#studio" class="btn btn--secondary btn--lg">Open Snap Studio</a>
+          <a href="#studio" class="btn btn--secondary btn--lg">See it work</a>
         </div>
 
         <div class="hero-specs">
           <div class="spec-item">
-            <strong>64pt</strong>
-            <span>Top-edge trigger</span>
+            <strong>The apps you use</strong>
+            <span>Finder, Safari, Pages, Mail…</span>
           </div>
           <div class="spec-item">
-            <strong>12 × 12</strong>
-            <span>Screen-shaped grid</span>
+            <strong>One drag</strong>
+            <span>No menus to learn</span>
           </div>
           <div class="spec-item">
-            <strong>0 MB JS</strong>
-            <span>Pure C99 &amp; AppKit</span>
+            <strong>Stays on your Mac</strong>
+            <span>Nothing is uploaded</span>
           </div>
         </div>
       </div>
@@ -1652,18 +2065,19 @@
             <span class="tl tl--r"></span>
             <span class="tl tl--y"></span>
             <span class="tl tl--g"></span>
-            <span style="margin-left: 8px; font-weight: 600;">Interactive Overlay Preview</span>
+            <span class="stage-caption">Live preview</span>
           </div>
-          <button type="button" class="stage-pill" id="resetHeroDemo">Reset window</button>
+          <button type="button" class="stage-pill" id="resetHeroDemo" aria-label="Reset the window demo">Reset</button>
         </div>
 
         <div class="mac-desktop" id="heroDesktop">
-          <div class="mac-menubar">
+          <div class="mac-menubar" aria-hidden="true">
             <div class="mb-side">
               <span></span>
-              <span>Terminal</span>
-              <span class="mb-dim">Shell</span>
-              <span class="mb-dim">Window</span>
+              <span>Pages</span>
+              <span class="mb-dim">File</span>
+              <span class="mb-dim">Edit</span>
+              <span class="mb-dim">View</span>
             </div>
             <div class="mb-side">
               <svg width="14" height="14" viewBox="0 0 64 64" fill="none" aria-hidden="true">
@@ -1676,71 +2090,106 @@
             </div>
           </div>
 
-          <div class="trigger-zone-band">64pt top trigger band</div>
-
-          <!-- Real Wada Snap Frosted Tray (zones straight on glass) -->
-          <div class="wada-tray" id="heroTray" role="region" aria-label="Wada Snap frosted tray">
-            <div class="tray-group tray-group--halves" title="Halves">
-              <button type="button" class="tray-tile" data-zone="left" aria-label="Left Half"></button>
-              <button type="button" class="tray-tile" data-zone="right" aria-label="Right Half"></button>
+          <!-- Frosted tray: four named layouts, pinned open so the product is visible at rest -->
+          <div class="wada-tray is-visible" id="heroTray" role="region" aria-label="Frosted layout tray" inert>
+            <div class="tray-cell">
+              <span class="tray-label">Halves</span>
+              <div class="tray-group tray-group--halves">
+                <button type="button" class="tray-tile" data-zone="left" aria-label="Left Half"></button>
+                <button type="button" class="tray-tile" data-zone="right" aria-label="Right Half"></button>
+              </div>
             </div>
-            <div class="tray-group tray-group--thirds" title="Thirds">
-              <button type="button" class="tray-tile" data-zone="t1" aria-label="Left Third"></button>
-              <button type="button" class="tray-tile" data-zone="t2" aria-label="Center Third"></button>
-              <button type="button" class="tray-tile" data-zone="t3" aria-label="Right Third"></button>
+            <div class="tray-cell">
+              <span class="tray-label">Thirds</span>
+              <div class="tray-group tray-group--thirds">
+                <button type="button" class="tray-tile" data-zone="t1" aria-label="Left Third"></button>
+                <button type="button" class="tray-tile" data-zone="t2" aria-label="Center Third"></button>
+                <button type="button" class="tray-tile" data-zone="t3" aria-label="Right Third"></button>
+              </div>
             </div>
-            <div class="tray-group tray-group--mainside" title="Main + Side">
-              <button type="button" class="tray-tile tray-tile--tall" data-zone="main" aria-label="Main Left"></button>
-              <button type="button" class="tray-tile" data-zone="st" aria-label="Side Top"></button>
-              <button type="button" class="tray-tile" data-zone="sb" aria-label="Side Bottom"></button>
+            <div class="tray-cell">
+              <span class="tray-label">Main + Side</span>
+              <div class="tray-group tray-group--mainside">
+                <button type="button" class="tray-tile tray-tile--tall" data-zone="main" aria-label="Main Left"></button>
+                <button type="button" class="tray-tile" data-zone="st" aria-label="Side Top"></button>
+                <button type="button" class="tray-tile" data-zone="sb" aria-label="Side Bottom"></button>
+              </div>
             </div>
-            <div class="tray-group tray-group--quarters" title="Quarters">
-              <button type="button" class="tray-tile" data-zone="q1" aria-label="Top Left"></button>
-              <button type="button" class="tray-tile" data-zone="q2" aria-label="Top Right"></button>
-              <button type="button" class="tray-tile" data-zone="q3" aria-label="Bottom Left"></button>
-              <button type="button" class="tray-tile" data-zone="q4" aria-label="Bottom Right"></button>
+            <div class="tray-cell">
+              <span class="tray-label">Quarters</span>
+              <div class="tray-group tray-group--quarters">
+                <button type="button" class="tray-tile" data-zone="q1" aria-label="Top Left"></button>
+                <button type="button" class="tray-tile" data-zone="q2" aria-label="Top Right"></button>
+                <button type="button" class="tray-tile" data-zone="q3" aria-label="Bottom Left"></button>
+                <button type="button" class="tray-tile" data-zone="q4" aria-label="Bottom Right"></button>
+              </div>
             </div>
           </div>
 
-          <!-- Exact SnapDestinationView -->
-          <div class="dest-preview" id="heroGhost"></div>
+          <!-- Destination preview: always above the windows, below the tray -->
+          <div class="dest-preview" id="heroGhost" aria-hidden="true"><span class="dest-label" id="heroGhostLabel">Left Half</span></div>
 
-          <!-- Background Doc Window -->
-          <div class="sim-win" style="left: 50%; top: 15%; width: 46%; height: 73%; z-index: 12;">
+          <!-- Back window: a real inbox, not source code -->
+          <div class="sim-win sim-win--mail" aria-hidden="true">
             <div class="sim-win-bar">
               <div class="tl-group"><span class="tl tl--r"></span><span class="tl tl--y"></span><span class="tl tl--g"></span></div>
-              <span class="sim-win-title">snap_overlay.m</span>
+              <span class="sim-win-title">Inbox</span>
               <span style="width: 28px;"></span>
             </div>
-            <div class="sim-win-body mono-code" style="color: var(--ink-secondary);">
-              <div style="color: var(--ink-faint);">// NSVisualEffectView rounded mask</div>
-              <div><span style="color: var(--blue);">NSColor</span> *tint = lightTheme</div>
-              <div style="padding-left: 10px;">? sRGB(0.12, 0.46, 0.98, 0.14)</div>
-              <div style="padding-left: 10px;">: sRGB(0.24, 0.58, 1.00, 0.18);</div>
-              <div style="margin-top: 8px; color: var(--ink-faint);">// Drag Terminal up into the top</div>
-              <div style="color: var(--ink-faint);">// 64pt edge to summon the tray.</div>
+            <div class="sim-win-body mail-body">
+              <div class="mail-row is-unread">
+                <span class="mail-dot"></span>
+                <span><span class="mail-from">Mai Nguyen</span><span class="mail-sub">Re: dinner on Saturday</span></span>
+                <span class="mail-time">9:41</span>
+              </div>
+              <div class="mail-row">
+                <span class="mail-dot"></span>
+                <span><span class="mail-from">Linh</span><span class="mail-sub">Photos from the trip</span></span>
+                <span class="mail-time">9:12</span>
+              </div>
+              <div class="mail-row is-unread">
+                <span class="mail-dot"></span>
+                <span><span class="mail-from">Building</span><span class="mail-sub">Your package arrives today</span></span>
+                <span class="mail-time">8:58</span>
+              </div>
+              <div class="mail-row">
+                <span class="mail-dot"></span>
+                <span><span class="mail-from">Leo</span><span class="mail-sub">Notes from the school meeting</span></span>
+                <span class="mail-time">Yest.</span>
+              </div>
+              <div class="mail-row">
+                <span class="mail-dot"></span>
+                <span><span class="mail-from">Recipe box</span><span class="mail-sub">Three dinners for the week</span></span>
+                <span class="mail-time">Mon</span>
+              </div>
             </div>
           </div>
 
-          <!-- Draggable Terminal Window -->
-          <div class="sim-win sim-win--term is-anim" id="heroWin" style="left: 5%; top: 24%; width: 47%; height: 61%;">
-            <div class="sim-win-bar" id="heroWinHandle">
+          <!-- Draggable document window -->
+          <div class="sim-win sim-win--doc is-anim" id="heroWin" aria-hidden="true">
+            <div class="sim-win-bar is-draggable" id="heroWinHandle">
               <div class="tl-group"><span class="tl tl--r"></span><span class="tl tl--y"></span><span class="tl tl--g"></span></div>
-              <span class="sim-win-title">zsh — wada-pane</span>
-              <span class="drag-badge">Drag ↑</span>
+              <span class="sim-win-title">Weekend in Đà Lạt</span>
+              <span style="width: 28px;"></span>
             </div>
-            <div class="sim-win-body mono-code">
-              <div><span style="color:#4ade80;">➜</span> <span style="color:#60aeff;">wada-pane</span> ./Wada\ Snap --doctor</div>
-              <div style="color:#94a3b8;">[ok] sqlite: wada.db (local-first)</div>
-              <div style="color:#94a3b8;">[ok] layouts: 5 built-in, 1 custom</div>
-              <div style="color:#94a3b8;">[ok] a11y: VoiceOver controls active</div>
-              <div style="margin-top: 6px;"><span style="color:#4ade80;">➜</span> <span style="color:#fbbf24;">--preview-tray</span></div>
+            <div class="sim-win-body doc-body">
+              <span class="doc-kicker">Personal · Spring</span>
+              <h4 class="doc-title">Weekend in Đà Lạt</h4>
+              <span class="doc-meta">Edited 9:38 · Pages</span>
+              <p>Book the homestay. Pack a light jacket. Leave before sunrise on Saturday.</p>
+              <p>Next: coffee at the lake, then the night market.</p>
+              <div class="doc-rule"></div>
+              <ul>
+                <li>Coffee at the lake.</li>
+                <li>Walk the night market.</li>
+                <li>Home by Sunday.</li>
+              </ul>
             </div>
           </div>
 
           <div class="stage-hud" id="heroHud">
             <span class="hud-tag">TRY IT</span>
-            <span>Drag the Terminal title bar toward the top edge — or click any tile</span>
+            <span>Pick a layout — or drag this window to the top edge.</span>
           </div>
         </div>
       </div>
@@ -1752,20 +2201,24 @@
     <section class="section reveal" id="studio">
       <div class="section-head">
         <div>
-          <span class="eyebrow">Interactive Workbench</span>
-          <h2 class="section-title">One window. <span class="muted">Zero clutter.</span></h2>
+          <span class="eyebrow">Try it</span>
+          <h2 class="section-title">Make it yours.</h2>
+          <p class="section-sub">Arrange the tray, then try a shortcut. The real app does the rest.</p>
         </div>
 
-        <div class="studio-tabs" role="tablist" aria-label="Wada Snap capabilities">
-          <button type="button" class="studio-tab is-active" role="tab" aria-selected="true" data-tab="editor">12×12 Layout Editor</button>
-          <button type="button" class="studio-tab" role="tab" aria-selected="false" data-tab="shortcuts">Keyboard Shortcuts</button>
-          <button type="button" class="studio-tab" role="tab" aria-selected="false" data-tab="native">System &amp; Accessibility</button>
+        <div class="studio-tabs" role="tablist" aria-label="Try Wada Snap">
+          <button type="button" class="studio-tab is-active" role="tab" id="tab-editor" aria-selected="true" aria-controls="panel-editor" tabindex="0" data-tab="editor">Layouts</button>
+          <button type="button" class="studio-tab" role="tab" id="tab-shortcuts" aria-selected="false" aria-controls="panel-shortcuts" tabindex="-1" data-tab="shortcuts">Shortcuts</button>
         </div>
       </div>
 
+      <noscript>
+        <p class="noscript-note">The live workbench needs JavaScript. The app itself is native — no browser engine, no JS.</p>
+      </noscript>
+
       <div class="studio-shell">
         <!-- TAB 1: REAL ONE-WINDOW SETTINGS & 12x12 EDITOR -->
-        <div class="studio-panel is-active" id="panel-editor">
+        <div class="studio-panel is-active" id="panel-editor" role="tabpanel" aria-labelledby="tab-editor">
           <div class="wada-settings-ui">
             <aside class="ws-sidebar">
               <div class="ws-sidebar-top">
@@ -1774,7 +2227,7 @@
               </div>
               <div class="ws-list" id="wsLayoutList"></div>
               <p class="ws-sidebar-note">
-                Drag a window to the top of the screen, then drop it on a layout. Built-ins stay read-only; duplicate to customize.
+                Drag a window to the top of the screen, then drop it on a layout. Duplicate a built-in one to make it your own.
               </p>
             </aside>
 
@@ -1782,7 +2235,7 @@
               <div class="ws-editor-top">
                 <div>
                   <span class="ws-editor-name" id="wsEditorTitle">Studio Focus</span>
-                  <span class="ws-badge" id="wsEditorBadge">Custom · 12×12</span>
+                  <span class="ws-badge" id="wsEditorBadge">Custom</span>
                 </div>
                 <div class="ws-btn-group">
                   <button type="button" class="ws-btn" id="wsDupBtn">Duplicate</button>
@@ -1802,18 +2255,18 @@
               </div>
 
               <div class="ws-footer-bar">
-                <span>Drag numbered zone to move · lower-right corner to resize · red × to remove</span>
-                <span><span class="kbd">Tab</span> <span class="kbd">↑↓←→</span> <span class="kbd">Shift+Arrows</span> <span class="kbd">Delete</span></span>
+                <span id="wsHintText">Drag a zone to move it · drag its corner to resize · × removes it</span>
+                <span id="wsKbdHints"><span class="kbd">Tab</span> <span class="kbd">↑↓←→</span> <span class="kbd">Shift+Arrows</span> <span class="kbd">Delete</span></span>
               </div>
             </div>
           </div>
         </div>
 
         <!-- TAB 2: KEYBOARD SHORTCUTS -->
-        <div class="studio-panel" id="panel-shortcuts">
+        <div class="studio-panel" id="panel-shortcuts" role="tabpanel" aria-labelledby="tab-shortcuts">
           <div class="kbd-studio">
-            <div class="kbd-rail" aria-label="Global keyboard shortcuts">
-              <span class="ws-sidebar-title" style="margin-bottom: 6px;">Global Chords</span>
+            <div class="kbd-rail" aria-label="Keyboard shortcuts">
+              <span class="ws-sidebar-title" style="margin-bottom: 6px;">Try a shortcut</span>
               <button type="button" class="chord-row" data-chord="fill"><span>Fill Window</span><code>⌃⌥↩</code></button>
               <button type="button" class="chord-row" data-chord="left"><span>Left Half</span><code>⌃⌥←</code></button>
               <button type="button" class="chord-row" data-chord="right"><span>Right Half</span><code>⌃⌥→</code></button>
@@ -1827,8 +2280,8 @@
             <div class="kbd-stage-wrap">
               <div class="mac-desktop kbd-desktop">
                 <div class="mac-menubar">
-                  <div class="mb-side"><span></span><span>Xcode</span><span class="mb-dim">Editor</span></div>
-                  <div class="mb-side"><span class="mb-dim" id="kbdDisplayName">Display 1 · Built-in Retina</span></div>
+                  <div class="mb-side"><span></span><span>Pages</span><span class="mb-dim">File</span><span class="mb-dim">Edit</span></div>
+                  <div class="mb-side"><span class="mb-dim" id="kbdDisplayName">Display 1</span></div>
                 </div>
 
                 <div class="wada-toast" id="kbdToast">Left Half · ⌃⌥←</div>
@@ -1836,19 +2289,21 @@
                 <div class="sim-win is-anim" id="kbdWin" style="left: 16%; top: 16%; width: 68%; height: 68%;">
                   <div class="sim-win-bar">
                     <div class="tl-group"><span class="tl tl--r"></span><span class="tl tl--y"></span><span class="tl tl--g"></span></div>
-                    <span class="sim-win-title">snap_layout.c</span>
+                    <span class="sim-win-title">Weekend in Đà Lạt</span>
                     <span style="width: 28px;"></span>
                   </div>
-                  <div class="sim-win-body mono-code" style="color: var(--ink-secondary);">
-                    <div style="color: var(--ink-faint);">// Deterministic 12×12 cell-to-frame solver</div>
-                    <div><span style="color: var(--blue);">snap_rect</span> snap_zone_frame(snap_zone z, snap_rect d) {</div>
-                    <div style="padding-left: 14px;">return (snap_rect){</div>
-                    <div style="padding-left: 26px;">.x = d.x + d.w * z.x / 12.0,</div>
-                    <div style="padding-left: 26px;">.y = d.y + d.h * z.y / 12.0,</div>
-                    <div style="padding-left: 26px;">.w = d.w * z.w / 12.0,</div>
-                    <div style="padding-left: 26px;">.h = d.h * z.h / 12.0</div>
-                    <div style="padding-left: 14px;">};</div>
-                    <div>}</div>
+                  <div class="sim-win-body doc-body">
+                    <span class="doc-kicker">Personal · Spring</span>
+                    <h4 class="doc-title">Weekend in Đà Lạt</h4>
+                    <span class="doc-meta">Edited 9:38 · Pages</span>
+                    <p>Book the homestay. Pack a light jacket. Leave before sunrise on Saturday.</p>
+                    <p>Try a shortcut on the left and watch this window move.</p>
+                    <div class="doc-rule"></div>
+                    <ul>
+                      <li>Coffee at the lake.</li>
+                      <li>Walk the night market.</li>
+                      <li>Home by Sunday.</li>
+                    </ul>
                   </div>
                 </div>
               </div>
@@ -1856,168 +2311,56 @@
           </div>
         </div>
 
-        <!-- TAB 3: SYSTEM NATIVE & ACCESSIBILITY -->
-        <div class="studio-panel" id="panel-native">
-          <div class="native-studio">
-            <div class="native-controls-box">
-              <div>
-                <span class="eyebrow">Follows Your Mac</span>
-                <h3 style="font-size: 28px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.08;">
-                  Native appearance, bilingual localization, and full VoiceOver controls.
-                </h3>
-                <p style="margin-top: 10px; font-size: 14.5px; color: var(--ink-muted);">
-                  No redundant theme or language dropdowns inside the app. Wada Snap reads macOS appearance and per-app Language &amp; Region directly, supports IME (<span class="kbd">NSTextInputClient</span>), and publishes every control's role, label, and state to macOS Accessibility.
-                </p>
-              </div>
+      </div>
 
-              <div class="control-card">
-                <div>
-                  <strong>Language &amp; Region</strong>
-                  <span>Per-app macOS localization</span>
-                </div>
-                <div class="seg-mini">
-                  <button type="button" class="is-active" data-nlang="en">English</button>
-                  <button type="button" data-nlang="vi">Tiếng Việt</button>
-                </div>
-              </div>
-
-              <div class="control-card">
-                <div>
-                  <strong>VoiceOver Inspector</strong>
-                  <span>Visualize published AX controls</span>
-                </div>
-                <div class="seg-mini">
-                  <button type="button" class="is-active" data-a11y="off">Off</button>
-                  <button type="button" data-a11y="on">Inspect AX</button>
-                </div>
-              </div>
-            </div>
-
-            <div class="a11y-window" id="a11yWin">
-              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
-                <strong id="nlTitle" style="font-size: 15px;">General Settings</strong>
-                <span class="pill-tag" id="nlPill">Follows macOS</span>
-              </div>
-              <div class="a11y-row">
-                <span class="a11y-tag">AXCheckBox · value=1</span>
-                <span id="nlRow1" style="font-size:13.5px; font-weight:600;">Global Keyboard Shortcuts</span>
-                <span class="kbd" id="nlVal1">Enabled</span>
-              </div>
-              <div class="a11y-row">
-                <span class="a11y-tag">AXStaticText · status</span>
-                <span id="nlRow2" style="font-size:13.5px; font-weight:600;">Accessibility Permission</span>
-                <span style="font-size:12px; font-weight:600; color:var(--green);" id="nlVal2">Granted</span>
-              </div>
-              <div class="a11y-row">
-                <span class="a11y-tag">AXButton · press=click</span>
-                <span id="nlRow3" style="font-size:13.5px; font-weight:600;">Export Configuration</span>
-                <span class="kbd">wada-snap-config.json</span>
-              </div>
-              <div class="a11y-row">
-                <span class="a11y-tag">AXButton · press=click</span>
-                <span id="nlRow4" style="font-size:13.5px; font-weight:600;">Import Configuration</span>
-                <span class="kbd">wada.db</span>
-              </div>
-            </div>
-          </div>
-        </div>
+      <div class="made-for" aria-label="Made for your Mac">
+        <span class="made-for-label">Made for your Mac</span>
+        <ul>
+          <li><span class="made-for-dot" aria-hidden="true"></span>Follows light and dark</li>
+          <li><span class="made-for-dot" aria-hidden="true"></span>English and Tiếng Việt</li>
+          <li><span class="made-for-dot" aria-hidden="true"></span>Works with VoiceOver</li>
+        </ul>
       </div>
     </section>
 
     <!-- ================================================================
-         3. ASYMMETRIC ENGINEERING BENTO
+         3. WHY WADA SNAP — THREE PLAIN PROMISES
     ================================================================= -->
-    <section class="section reveal" id="architecture">
+    <section class="section reveal" id="why">
       <div class="section-head">
         <div>
-          <span class="eyebrow">Engineered Native</span>
-          <h2 class="section-title">Small footprint. <span class="muted">Zero compromises.</span></h2>
+          <span class="eyebrow">Why Wada Snap</span>
+          <h2 class="section-title">Small, quiet, and yours.</h2>
+          <p class="section-sub">A window manager should feel like part of the Mac, not another app to manage.</p>
         </div>
       </div>
 
-      <div class="bento">
-        <!-- Wide Architecture Card -->
-        <article class="bento-tile bento-tile--wide">
-          <div>
-            <h3>Pure C99, AppKit, CUI 1.4.0 &amp; SQLite</h3>
-            <p>No Electron, no browser engine, no cloud sync daemon. Every geometry calculation, layout hit-test, and persistence record runs in native compiled C99 and Objective-C.</p>
-          </div>
-          <div class="stack-pills">
-            <div class="stack-layer">
-              <strong>snap_layout.c</strong>
-              <span>12×12 geometry &amp; tray solver</span>
-            </div>
-            <div class="stack-layer">
-              <strong>AppKit / AX</strong>
-              <span>Frosted overlay &amp; window move</span>
-            </div>
-            <div class="stack-layer">
-              <strong>CUI 1.4.0</strong>
-              <span>Immediate-mode settings UI</span>
-            </div>
-            <div class="stack-layer">
-              <strong>wada.db</strong>
-              <span>Local-first SQLite + JSON</span>
-            </div>
-          </div>
+      <div class="reasons">
+        <article class="reason">
+          <svg class="reason-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="3" />
+            <path d="M3 9h18" />
+          </svg>
+          <h3>The apps you use.</h3>
+          <p>Finder, Safari, Pages, Mail — if it has a window, Wada Snap can put it where you want it.</p>
         </article>
 
-        <!-- Obsidian AppIcon-Style Card: 64pt Trigger Discipline -->
-        <article class="bento-tile bento-tile--obsidian">
-          <div>
-            <h3>64pt Trigger Discipline</h3>
-            <p>The tray appears only when a dragged window enters the top 64pt band and dismisses cleanly when you pull down 160pt.</p>
-          </div>
-          <div class="trigger-diagram">
-            <div class="td-band td-band--active">
-              <span>TOP 64pt</span>
-              <span>Tray Active</span>
-            </div>
-            <div class="td-band td-band--free">
-              <span>MIDDLE SCREEN</span>
-              <span>Native Drag</span>
-            </div>
-          </div>
+        <article class="reason">
+          <svg class="reason-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <path d="M5 19V5h14v14H5z" />
+            <path d="M8 9h8M8 13h5" />
+          </svg>
+          <h3>Nothing to learn.</h3>
+          <p>It waits in your menu bar and appears only when you drag a window. No Dock icon, no account, no setup screens.</p>
         </article>
 
-        <!-- 4-Item Menu Bar Mockup -->
-        <article class="bento-tile">
-          <div>
-            <h3>Four-Item Menu Bar</h3>
-            <p>Pausing or quitting removes the global event tap immediately.</p>
-          </div>
-          <div class="menu-mockup" aria-label="Wada Snap menu bar items">
-            <div class="menu-mockup-item"><span>Undo Last Snap</span><span style="opacity:0.55;">⌃⌥Z</span></div>
-            <div class="menu-mockup-item"><span>Pause Snapping</span></div>
-            <div class="menu-mockup-sep"></div>
-            <div class="menu-mockup-item menu-mockup-item--hl"><span>Settings…</span></div>
-            <div class="menu-mockup-item"><span>Quit Wada Snap</span></div>
-          </div>
-        </article>
-
-        <!-- Zero-Permission CLI Preview -->
-        <article class="bento-tile">
-          <div>
-            <h3>Instant CLI Preview</h3>
-            <p>Inspect the frosted tray on a fresh unsigned build with zero permissions required.</p>
-          </div>
-          <div class="cli-box">
-            <div><span class="c-dim">$</span> ./Wada\ Snap <span class="c-blue">--preview-tray</span></div>
-            <div><span class="c-dim">$</span> ./Wada\ Snap <span class="c-blue">--doctor</span></div>
-          </div>
-        </article>
-
-        <!-- Local JSON Transfer -->
-        <article class="bento-tile">
-          <div>
-            <h3>Versioned JSON Transfer</h3>
-            <p>Back up or move custom layouts and tray order between Macs with bounded, versioned JSON.</p>
-          </div>
-          <div class="cli-box">
-            <div><span class="c-dim">~/Library/Application Support/</span></div>
-            <div><span class="c-blue">Wada Snap/wada.db</span></div>
-            <div style="margin-top:4px;"><span class="c-dim">Export →</span> wada-snap-config.json</div>
-          </div>
+        <article class="reason">
+          <svg class="reason-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <rect x="5" y="10" width="14" height="10" rx="2" />
+            <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+          </svg>
+          <h3>Yours alone.</h3>
+          <p>Your layouts are saved on this Mac. Nothing is uploaded, and there is no account to create.</p>
         </article>
       </div>
     </section>
@@ -2029,52 +2372,47 @@
       <div class="section-head">
         <div>
           <span class="eyebrow">Get Wada Snap</span>
-          <h2 class="section-title">Download the DMG <span class="muted">or build from source.</span></h2>
+          <h2 class="section-title">One download. One drag. Done.</h2>
+          <p class="section-sub">A small menu-bar app for Apple Silicon Macs. It takes about a minute to set up.</p>
         </div>
       </div>
 
-      <div class="install-grid">
-        <div class="install-card install-card--primary">
-          <div>
+      <div class="install-single">
+        <div class="install-card install-card--primary install-card--single">
+          <div class="install-main">
             <div class="install-top">
               <div>
-                <span class="eyebrow" style="margin-bottom:4px;">Direct Release</span>
+                <span class="eyebrow" style="margin-bottom:4px;">Direct release</span>
                 <h3>Wada Snap 0.1.0</h3>
               </div>
               <span class="pill-tag">APPLE SILICON</span>
             </div>
-            <p style="margin-top:12px; color:var(--ink-muted); font-size:15px;">
-              Requires Apple Silicon (<span class="kbd">arm64</span>) and macOS 14 Sonoma or later. Unsigned local builds may require right-click → <strong>Open</strong> on first launch.
-            </p>
+
+            <ol class="install-steps">
+              <li><span>Download the app.</span>Open the file when it finishes.</li>
+              <li><span>Drag Wada Snap to Applications.</span>Then open it from there.</li>
+              <li><span>Allow Accessibility when asked.</span>macOS will ask the first time. That is what lets Wada Snap move windows — nothing leaves your Mac.</li>
+            </ol>
+
+            <p class="install-note">This early build is unsigned, so macOS may ask you to right-click → <strong>Open</strong> the first time. Requires an Apple Silicon Mac (M1 or newer) and macOS 14 or later.</p>
           </div>
 
-          <div style="display:flex; flex-direction:column; gap:10px;">
+          <div class="install-download">
             <a href="./dist/Wada-Snap-0.1.0-arm64.dmg" class="btn btn--primary btn--lg" download>
-              Download Wada-Snap-0.1.0-arm64.dmg <span class="arr">→</span>
+              Download for Mac <span class="arr">→</span>
             </a>
-            <a href="./dist/Wada-Snap-0.1.0-arm64.zip" class="btn btn--secondary btn--lg" download>
-              Download ZIP Archive
-            </a>
+            <a href="./dist/Wada-Snap-0.1.0-arm64.zip" class="zip-link" download>Prefer a ZIP? Download the archive</a>
+            <span class="download-meta">Version 0.1.0 · Apple Silicon · 3.5 MB · macOS 14+</span>
           </div>
         </div>
 
-        <div class="install-card">
-          <div>
-            <div class="install-top">
-              <div>
-                <span class="eyebrow" style="margin-bottom:4px;">From Source</span>
-                <h3>CMake + Xcode CLT</h3>
-              </div>
-              <span class="pill-tag">C99 / OBJC</span>
-            </div>
-            <p style="margin-top:12px; color:var(--ink-muted); font-size:15px;">
-              Configure, build, run the automated CTest suites, and launch locally in four commands.
-            </p>
-          </div>
-
+        <details class="dev-details">
+          <summary>For developers: build from source</summary>
           <div class="copy-code-wrap">
             <button type="button" class="copy-btn" id="copyBuildBtn">Copy</button>
             <div class="cli-box" id="buildCode" style="padding: 16px; line-height: 1.75;">
+              <div>git clone https://github.com/xleotranx/wada-pane.git</div>
+              <div>cd wada-pane</div>
               <div>cmake -S . -B build/snap-debug \</div>
               <div>&nbsp;&nbsp;-DWADA_BUILD_SNAP=ON -DWADA_BUILD_TESTS=ON</div>
               <div>cmake --build build/snap-debug --parallel</div>
@@ -2082,7 +2420,7 @@
               <div>open "build/snap-debug/Wada Snap.app"</div>
             </div>
           </div>
-        </div>
+        </details>
       </div>
     </section>
 
@@ -2092,43 +2430,54 @@
     <section class="section reveal" id="faq">
       <div class="section-head">
         <div>
-          <span class="eyebrow">Common Questions</span>
-          <h2 class="section-title">Everything clear <span class="muted">before your first snap.</span></h2>
+          <span class="eyebrow">Common questions</span>
+          <h2 class="section-title">Good to know.</h2>
+          <p class="section-sub">The short answers, before you download.</p>
         </div>
       </div>
 
       <div class="faq-grid">
         <details class="faq-card" open>
-          <summary><span>Which Macs are supported?</span><span class="faq-plus">+</span></summary>
-          <div class="faq-body">Apple Silicon Macs (M1 or later, <span class="kbd">arm64</span>) running macOS 14 Sonoma or newer.</div>
+          <summary><span>Which Macs does it work on?</span><span class="faq-plus">+</span></summary>
+          <div class="faq-body">Any Apple Silicon Mac (M1 or newer) running macOS 14 Sonoma or later.</div>
         </details>
 
         <details class="faq-card">
-          <summary><span>Why Accessibility &amp; Input Monitoring?</span><span class="faq-plus">+</span></summary>
-          <div class="faq-body">macOS requires Accessibility to inspect and move other apps' windows, and Input Monitoring if passive event taps are restricted. Quitting or pausing removes the event tap immediately.</div>
+          <summary><span>How do I install it?</span><span class="faq-plus">+</span></summary>
+          <div class="faq-body">Open the download, drag Wada Snap to Applications, and open it. macOS will ask for Accessibility permission the first time — allow it, and you're ready to snap.</div>
         </details>
 
         <details class="faq-card">
-          <summary><span>Does it get in the way of normal drags?</span><span class="faq-plus">+</span></summary>
-          <div class="faq-body">Never. The frosted tray only triggers within 64pt of the top edge and hides if you pull down 160pt. Text selection, tab dragging, and normal window moves stay native.</div>
+          <summary><span>Why does it need permission?</span><span class="faq-plus">+</span></summary>
+          <div class="faq-body">macOS requires Accessibility permission for any app that moves windows in other apps. Wada Snap uses it only to arrange your windows, and nothing leaves your Mac. Some Macs may also ask for Input Monitoring — allow it if they do.</div>
         </details>
 
         <details class="faq-card">
-          <summary><span>How do I test without granting permissions?</span><span class="faq-plus">+</span></summary>
-          <div class="faq-body">Run the app with <span class="kbd">--preview-tray</span> to see the frosted tray follow your pointer at the top of the screen with zero permissions needed.</div>
+          <summary><span>Will it get in the way?</span><span class="faq-plus">+</span></summary>
+          <div class="faq-body">No. The tray only appears near the top of the screen, and normal dragging, text selection, and tab dragging stay exactly as they are.</div>
+        </details>
+
+        <details class="faq-card">
+          <summary><span>Is my data private?</span><span class="faq-plus">+</span></summary>
+          <div class="faq-body">Yes. Your layouts and settings are saved on this Mac. There's no account, and nothing is uploaded.</div>
+        </details>
+
+        <details class="faq-card">
+          <summary><span>Can I make my own layouts?</span><span class="faq-plus">+</span></summary>
+          <div class="faq-body">Yes. Duplicate a built-in layout, drag its zones to fit the way you work, and the tray updates as you go.</div>
         </details>
       </div>
     </section>
 
     <section class="cta-banner reveal">
       <div>
-        <span class="eyebrow" style="color: #60aeff;">Wada Labs · macOS Native</span>
-        <h2>Quiet precision for every window on your Mac.</h2>
-        <p>Built in C99, AppKit, and SQLite. Local-first, VoiceOver-accessible, and fast enough to disappear.</p>
+        <span class="eyebrow" style="color: #60aeff;">Wada Labs · Made for Mac</span>
+        <h2>A calmer desktop starts with one drag.</h2>
+        <p>Lives in your menu bar. Works with the apps you use. Stays on your Mac.</p>
       </div>
       <div style="display:flex; gap:12px; flex-wrap:wrap;">
-        <a href="./dist/Wada-Snap-0.1.0-arm64.dmg" class="btn btn--primary btn--lg" download>Download DMG <span class="arr">→</span></a>
-        <a href="#top" class="btn btn--secondary btn--lg" style="background:rgba(255,255,255,0.08); color:#fff; border-color:rgba(255,255,255,0.2);">Back to live preview</a>
+        <a href="./dist/Wada-Snap-0.1.0-arm64.dmg" class="btn btn--primary btn--lg" download>Download for Mac <span class="arr">→</span></a>
+        <a href="#studio" class="btn btn--secondary btn--lg" style="background:rgba(255,255,255,0.08); color:#fff; border-color:rgba(255,255,255,0.2);">See it work</a>
       </div>
     </section>
   </main>
@@ -2137,13 +2486,13 @@
     <div class="container footer-row">
       <div style="display:flex; align-items:center; gap:10px;">
         <strong style="color:var(--ink);">Wada Snap</strong>
-        <span>· Native C99 &amp; AppKit utility by Wada Labs</span>
+        <span>· A quiet window manager for Mac by Wada Labs</span>
       </div>
       <div class="footer-links">
-        <a href="#studio">Snap Studio</a>
-        <a href="#architecture">Architecture</a>
-        <a href="#install">Install</a>
-        <a href="#faq">FAQ</a>
+        <a href="#studio">Try it</a>
+        <a href="#why">Why Wada Snap</a>
+        <a href="#install">Download</a>
+        <a href="#faq">Questions</a>
       </div>
     </div>
   </footer>
@@ -2159,14 +2508,26 @@
       const themeBtn = document.getElementById('pageThemeBtn');
       const themeIcon = document.getElementById('themeIcon');
       const themeLabel = document.getElementById('themeLabel');
+      const themeQuery = window.matchMedia('(prefers-color-scheme: dark)');
+      const readTheme = () => { try { return localStorage.getItem('wada-theme'); } catch { return null; } };
 
-      function setPageTheme(mode) {
-        root.setAttribute('data-theme', mode);
-        themeIcon.textContent = mode === 'dark' ? '☀' : '☾';
-        themeLabel.textContent = mode === 'dark' ? 'Light' : 'Dark';
+      function syncThemeUI() {
+        const dark = root.getAttribute('data-theme') === 'dark';
+        themeIcon.textContent = dark ? '☀' : '☾';
+        themeLabel.textContent = dark ? 'Light' : 'Dark';
+        themeBtn.setAttribute('aria-pressed', String(dark));
       }
+      function setPageTheme(mode, persist) {
+        root.setAttribute('data-theme', mode);
+        if (persist !== false) { try { localStorage.setItem('wada-theme', mode); } catch {} }
+        syncThemeUI();
+      }
+      syncThemeUI();
       themeBtn.addEventListener('click', () => {
         setPageTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+      });
+      themeQuery.addEventListener('change', (e) => {
+        if (!readTheme()) setPageTheme(e.matches ? 'dark' : 'light', false);
       });
 
       /* Scroll Reveals */
@@ -2212,14 +2573,29 @@
         q4:    { l: 51, t: 52.5, w: 47, h: 41.5, label: 'Bottom-Right Quarter' }
       };
 
-      let userActive = false;
-      let autoId = null;
+      const HERO_WINDOW = 'Weekend in Đà Lạt';
       let dragging = false;
       let offX = 0, offY = 0;
       let hoveredKey = null;
 
+      const ghostLabel = document.getElementById('heroGhostLabel');
+      const stageMobile = window.matchMedia('(max-width: 720px)');
+
       function setHud(tag, text) {
         hud.innerHTML = `<span class="hud-tag">${tag}</span><span>${text}</span>`;
+      }
+      function setTrayOpen(open) {
+        tray.classList.toggle('is-visible', open);
+        tray.inert = !open;
+        if (open) tray.removeAttribute('aria-hidden');
+        else tray.setAttribute('aria-hidden', 'true');
+        tiles.forEach((t) => {
+          t.tabIndex = open ? 0 : -1;
+          if (!open) {
+            t.classList.remove('is-hot');
+            t.closest('.tray-cell')?.classList.remove('is-hot');
+          }
+        });
       }
       function showGhost(key) {
         const z = ZONES[key];
@@ -2228,6 +2604,7 @@
         ghost.style.top = z.t + '%';
         ghost.style.width = z.w + '%';
         ghost.style.height = z.h + '%';
+        if (ghostLabel) ghostLabel.textContent = z.label;
         ghost.classList.add('is-visible');
       }
       function snapWin(key) {
@@ -2239,35 +2616,45 @@
         win.style.width = z.w + '%';
         win.style.height = z.h + '%';
         ghost.classList.remove('is-visible');
-        tray.classList.remove('is-visible');
-        tiles.forEach((t) => t.classList.remove('is-hot'));
-        setHud('SNAPPED', `Terminal → ${z.label}`);
+        const restoreFocus = tray.contains(document.activeElement);
+        setTrayOpen(false);
+        if (restoreFocus) resetBtn.focus();
+        setHud('SNAPPED', `${HERO_WINDOW} → ${z.label} · Reset to try another`);
       }
       function resetWin() {
         win.classList.add('is-anim');
-        win.style.left = '5%';
-        win.style.top = '24%';
-        win.style.width = '47%';
-        win.style.height = '61%';
+        const mobile = stageMobile.matches;
+        win.style.left = mobile ? '5%' : '6%';
+        win.style.top = mobile ? '50%' : '29%';
+        win.style.width = mobile ? '90%' : '48%';
+        win.style.height = mobile ? '35%' : '60%';
         ghost.classList.remove('is-visible');
-        tray.classList.remove('is-visible');
-        setHud('TRY IT', 'Drag the Terminal title bar toward the top edge — or click any tile');
+        setTrayOpen(true);
+        setHud('TRY IT', 'Pick a layout — or drag this window to the top edge.');
       }
-      function stopAuto() {
-        userActive = true;
-        clearTimeout(autoId);
-      }
+      stageMobile.addEventListener('change', () => { if (!dragging) resetWin(); });
 
-      resetBtn.addEventListener('click', () => { stopAuto(); resetWin(); });
+      resetBtn.addEventListener('click', resetWin);
 
       tiles.forEach((t) => {
-        t.addEventListener('mouseenter', () => { stopAuto(); showGhost(t.dataset.zone); });
+        const zone = () => ZONES[t.dataset.zone];
+        t.addEventListener('mouseenter', () => {
+          showGhost(t.dataset.zone);
+          setHud(dragging ? 'DROP' : 'PREVIEW', dragging
+            ? `Release to snap ${HERO_WINDOW} into ${zone().label}`
+            : `Click to snap ${HERO_WINDOW} into ${zone().label}`);
+        });
         t.addEventListener('mouseleave', () => { if (!dragging) ghost.classList.remove('is-visible'); });
-        t.addEventListener('click', () => { stopAuto(); snapWin(t.dataset.zone); });
+        t.addEventListener('focus', () => {
+          showGhost(t.dataset.zone);
+          setHud('PREVIEW', `${zone().label} — press Enter to snap`);
+        });
+        t.addEventListener('blur', () => { if (!dragging) ghost.classList.remove('is-visible'); });
+        t.addEventListener('click', () => snapWin(t.dataset.zone));
       });
 
       handle.addEventListener('pointerdown', (e) => {
-        stopAuto();
+        if (e.button !== 0) return;
         dragging = true;
         hoveredKey = null;
         const wr = win.getBoundingClientRect();
@@ -2275,9 +2662,8 @@
         offY = e.clientY - wr.top;
         win.classList.remove('is-anim');
         win.classList.add('is-dragging');
-        desktop.classList.add('is-dragging-mode');
         handle.setPointerCapture(e.pointerId);
-        setHud('DRAGGING', 'Move into the top 64pt trigger band to summon the frosted tray');
+        setHud('DRAGGING', 'Drop on a zone — the tray follows the top edge.');
       });
 
       handle.addEventListener('pointermove', (e) => {
@@ -2289,9 +2675,9 @@
         win.style.top = ((y / dr.height) * 100).toFixed(2) + '%';
 
         const relY = e.clientY - dr.top;
-        if (relY < 115) tray.classList.add('is-visible');
-        else if (relY > 180) {
-          tray.classList.remove('is-visible');
+        if (relY < 140) setTrayOpen(true);
+        else if (relY > 240) {
+          setTrayOpen(false);
           ghost.classList.remove('is-visible');
           hoveredKey = null;
         }
@@ -2302,16 +2688,17 @@
             const tr = t.getBoundingClientRect();
             const inside = e.clientX >= tr.left && e.clientX <= tr.right && e.clientY >= tr.top && e.clientY <= tr.bottom;
             t.classList.toggle('is-hot', inside);
+            t.closest('.tray-cell')?.classList.toggle('is-hot', inside);
             if (inside) hit = t.dataset.zone;
           }
         }
         hoveredKey = hit;
         if (hit) {
           showGhost(hit);
-          setHud('DROP', `Release to snap into ${ZONES[hit].label}`);
+          setHud('DROP', `Release to snap ${HERO_WINDOW} into ${ZONES[hit].label}`);
         } else if (tray.classList.contains('is-visible')) {
           ghost.classList.remove('is-visible');
-          setHud('TRAY OPEN', 'Hover any zone to preview the destination frame');
+          setHud('TRAY OPEN', 'Hover a zone to preview where the window lands.');
         }
       });
 
@@ -2319,63 +2706,54 @@
         if (!dragging) return;
         dragging = false;
         win.classList.remove('is-dragging');
-        desktop.classList.remove('is-dragging-mode');
         if (hoveredKey) snapWin(hoveredKey);
         else {
-          tray.classList.remove('is-visible');
           ghost.classList.remove('is-visible');
-          setHud('FREE DROP', 'Outside top 64pt — window stays right where you dropped it');
+          setHud('FREE DROP', 'Window stays where you dropped it. Reset to try a layout.');
         }
         hoveredKey = null;
       };
       handle.addEventListener('pointerup', endDrag);
       handle.addEventListener('pointercancel', endDrag);
 
-      /* Gentle autoplay demo until user interacts */
-      if (!reducedMotion) {
-        const steps = [
-          () => { resetWin(); },
-          () => {
-            win.style.left = '14%'; win.style.top = '11%';
-            tray.classList.add('is-visible');
-            setHud('64pt TRIGGER', 'Frosted tray appears when dragging toward the top edge');
-          },
-          () => {
-            const tile = tray.querySelector('[data-zone="left"]');
-            tiles.forEach((t) => t.classList.remove('is-hot'));
-            tile.classList.add('is-hot');
-            showGhost('left');
-            setHud('PREVIEW', 'Hover any zone to preview the destination frame');
-          },
-          () => { snapWin('left'); }
-        ];
-        const waits = [1600, 1500, 1500, 2600];
-        let s = 0;
-        const tick = () => {
-          if (userActive) return;
-          steps[s]();
-          const w = waits[s];
-          s = (s + 1) % steps.length;
-          autoId = setTimeout(tick, w);
-        };
-        autoId = setTimeout(tick, 1200);
-      }
+      resetWin();
 
       /* ==============================================================
          3. SNAP STUDIO TABS
       ============================================================== */
-      const tabs = document.querySelectorAll('.studio-tab');
-      const panels = document.querySelectorAll('.studio-panel');
-      tabs.forEach((tab) => {
-        tab.addEventListener('click', () => {
-          tabs.forEach((t) => {
-            const on = t === tab;
-            t.classList.toggle('is-active', on);
-            t.setAttribute('aria-selected', String(on));
-          });
-          panels.forEach((p) => p.classList.toggle('is-active', p.id === 'panel-' + tab.dataset.tab));
+      const tabs = Array.from(document.querySelectorAll('.studio-tab'));
+      const panels = Array.from(document.querySelectorAll('.studio-panel'));
+
+      function activateTab(tab, focus) {
+        tabs.forEach((t) => {
+          const on = t === tab;
+          t.classList.toggle('is-active', on);
+          t.setAttribute('aria-selected', String(on));
+          t.tabIndex = on ? 0 : -1;
+          if (on && focus) t.focus();
+        });
+        panels.forEach((p) => {
+          const on = p.id === 'panel-' + tab.dataset.tab;
+          p.classList.toggle('is-active', on);
+          if (on) p.removeAttribute('hidden');
+          else p.setAttribute('hidden', '');
+        });
+      }
+
+      tabs.forEach((tab, i) => {
+        tab.addEventListener('click', () => activateTab(tab, false));
+        tab.addEventListener('keydown', (e) => {
+          let next = null;
+          if (e.key === 'ArrowRight') next = tabs[(i + 1) % tabs.length];
+          else if (e.key === 'ArrowLeft') next = tabs[(i - 1 + tabs.length) % tabs.length];
+          else if (e.key === 'Home') next = tabs[0];
+          else if (e.key === 'End') next = tabs[tabs.length - 1];
+          if (!next) return;
+          e.preventDefault();
+          activateTab(next, true);
         });
       });
+      activateTab(tabs[0], false);
 
       /* ==============================================================
          4. STUDIO TAB 1: REAL 12x12 SCREEN-SHAPED LAYOUT EDITOR
@@ -2399,18 +2777,54 @@
 
       const getLay = () => layouts.find((l) => l.id === activeLayId) || layouts[0];
 
-      function renderStudioEditor() {
+      const ZONE_MOVES = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+      const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+
+      function zoneBox(z) {
+        return {
+          left: `calc(${(z.x / 12) * 100}% + 2px)`,
+          top: `calc(${(z.y / 12) * 100}% + 2px)`,
+          width: `calc(${(z.w / 12) * 100}% - 4px)`,
+          height: `calc(${(z.h / 12) * 100}% - 4px)`
+        };
+      }
+      function applyZoneBox(el, z) {
+        const box = zoneBox(z);
+        el.style.left = box.left;
+        el.style.top = box.top;
+        el.style.width = box.width;
+        el.style.height = box.height;
+      }
+      function zoneAria(z, idx) {
+        return `Zone ${idx + 1}: ${z.w} by ${z.h} cells at column ${z.x + 1}, row ${z.y + 1}. Arrow keys move, Shift plus arrow keys resize, Delete removes.`;
+      }
+      function thumbMarkup(zones) {
+        return zones.map((z) => {
+          const box = zoneBox(z);
+          return `<span class="mini-thumb-zone" style="left:${box.left};top:${box.top};width:${box.width};height:${box.height};"></span>`;
+        }).join('');
+      }
+      function updateActiveThumb() {
+        const thumb = wsList.querySelector('.ws-row.is-active .mini-thumb');
+        if (thumb) thumb.innerHTML = thumbMarkup(getLay().zones);
+      }
+      function removeZone(idx) {
+        const lay = getLay();
+        if (lay.readonly || lay.zones.length <= 1) return;
+        lay.zones.splice(idx, 1);
+        selZone = Math.max(0, Math.min(selZone, lay.zones.length - 1));
+        renderStudioEditor(selZone);
+      }
+
+      function renderStudioEditor(focusIndex) {
         const lay = getLay();
         wsList.innerHTML = '';
         layouts.forEach((item) => {
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = 'ws-row' + (item.id === activeLayId ? ' is-active' : '');
-          const thumbHtml = item.zones.map((z) =>
-            `<span class="mini-thumb-zone" style="left:calc(${(z.x/12)*100}% + 2px);top:calc(${(z.y/12)*100}% + 2px);width:calc(${(z.w/12)*100}% - 4px);height:calc(${(z.h/12)*100}% - 4px);"></span>`
-          ).join('');
           btn.innerHTML = `
-            <span class="mini-thumb">${thumbHtml}</span>
+            <span class="mini-thumb">${thumbMarkup(item.zones)}</span>
             <span>
               <span class="ws-row-name">${item.name}</span>
               <span class="ws-row-meta">${item.readonly ? 'Built-in' : 'Custom'}</span>
@@ -2419,37 +2833,70 @@
             activeLayId = item.id;
             selZone = 0;
             renderStudioEditor();
+            wsList.querySelector('.ws-row.is-active')?.focus();
           });
           wsList.appendChild(btn);
         });
 
         wsTitle.textContent = lay.name;
-        wsBadge.textContent = lay.readonly ? 'Built-in · Read-only' : 'Custom · 12×12';
+        wsBadge.textContent = lay.readonly ? 'Built-in' : 'Custom';
         wsAddBtn.style.display = lay.readonly ? 'none' : 'inline-flex';
         wsDupBtn.textContent = lay.readonly ? 'Duplicate to edit' : 'Duplicate';
         wsDupBtn.classList.toggle('ws-btn--blue', lay.readonly);
+        document.getElementById('wsHintText').textContent = lay.readonly
+          ? 'Built-in layouts are read-only — duplicate one to edit your own.'
+          : 'Drag a zone to move it · drag its corner to resize · × removes it';
+        document.getElementById('wsKbdHints').hidden = lay.readonly;
 
         wsCanvas.querySelectorAll('.c-zone').forEach((n) => n.remove());
         lay.zones.forEach((z, idx) => {
           const el = document.createElement('div');
           el.className = 'c-zone' + (lay.readonly ? ' is-readonly' : '') + (!lay.readonly && idx === selZone ? ' is-selected' : '');
-          el.style.left = `calc(${(z.x / 12) * 100}% + 2px)`;
-          el.style.top = `calc(${(z.y / 12) * 100}% + 2px)`;
-          el.style.width = `calc(${(z.w / 12) * 100}% - 4px)`;
-          el.style.height = `calc(${(z.h / 12) * 100}% - 4px)`;
+          applyZoneBox(el, z);
           el.innerHTML = `<span class="c-zone-num">${idx + 1}</span>`;
 
           if (!lay.readonly) {
+            el.tabIndex = 0;
+            el.setAttribute('role', 'group');
+            el.setAttribute('aria-roledescription', 'layout zone');
+            el.setAttribute('aria-label', zoneAria(z, idx));
+
+            el.addEventListener('focus', () => {
+              selZone = idx;
+              wsCanvas.querySelectorAll('.c-zone').forEach((n) => n.classList.toggle('is-selected', n === el));
+            });
+
+            el.addEventListener('keydown', (e) => {
+              if (e.key === 'Delete' || e.key === 'Backspace') {
+                e.preventDefault();
+                removeZone(idx);
+                return;
+              }
+              const move = ZONE_MOVES[e.key];
+              if (!move) return;
+              e.preventDefault();
+              const [dx, dy] = move;
+              if (e.shiftKey) {
+                z.w = clamp(z.w + dx, 2, 12 - z.x);
+                z.h = clamp(z.h + dy, 2, 12 - z.y);
+              } else {
+                z.x = clamp(z.x + dx, 0, 12 - z.w);
+                z.y = clamp(z.y + dy, 0, 12 - z.h);
+              }
+              applyZoneBox(el, z);
+              el.setAttribute('aria-label', zoneAria(z, idx));
+              updateActiveThumb();
+            });
+
             const xBtn = document.createElement('button');
             xBtn.type = 'button';
             xBtn.className = 'c-zone-x';
             xBtn.textContent = '×';
+            xBtn.tabIndex = -1;
             xBtn.setAttribute('aria-label', `Remove zone ${idx + 1}`);
             xBtn.addEventListener('click', (e) => {
               e.stopPropagation();
-              lay.zones.splice(idx, 1);
-              selZone = Math.max(0, Math.min(selZone, lay.zones.length - 1));
-              renderStudioEditor();
+              removeZone(idx);
             });
             el.appendChild(xBtn);
 
@@ -2459,6 +2906,7 @@
 
             el.addEventListener('pointerdown', (e) => {
               if (e.target === xBtn) return;
+              el.focus();
               selZone = idx;
               const isResize = e.target === grip;
               const rect = wsCanvas.getBoundingClientRect();
@@ -2476,15 +2924,12 @@
                   z.x = Math.max(0, Math.min(12 - orig.w, orig.x + dx));
                   z.y = Math.max(0, Math.min(12 - orig.h, orig.y + dy));
                 }
-                el.style.left = `calc(${(z.x / 12) * 100}% + 2px)`;
-                el.style.top = `calc(${(z.y / 12) * 100}% + 2px)`;
-                el.style.width = `calc(${(z.w / 12) * 100}% - 4px)`;
-                el.style.height = `calc(${(z.h / 12) * 100}% - 4px)`;
+                applyZoneBox(el, z);
               };
               const up = () => {
                 el.removeEventListener('pointermove', move);
                 el.removeEventListener('pointerup', up);
-                renderStudioEditor();
+                renderStudioEditor(idx);
               };
               el.addEventListener('pointermove', move);
               el.addEventListener('pointerup', up);
@@ -2492,6 +2937,11 @@
           }
           wsCanvas.appendChild(el);
         });
+
+        if (focusIndex != null) {
+          const target = wsCanvas.querySelectorAll('.c-zone')[focusIndex];
+          if (target) target.focus();
+        }
       }
 
       wsDupBtn.addEventListener('click', () => {
@@ -2564,7 +3014,7 @@
           }
           if (c === 'next') {
             dispIdx = dispIdx === 1 ? 2 : 1;
-            kbdDisp.textContent = dispIdx === 1 ? 'Display 1 · Built-in Retina' : 'Display 2 · Pro Display XDR';
+            kbdDisp.textContent = dispIdx === 1 ? 'Display 1' : 'Display 2';
             kbdWin.style.transform = 'scale(0.95)';
             setTimeout(() => { kbdWin.style.transform = ''; }, 220);
             flashToast(`Moved to Display ${dispIdx} · ⌃⌥N`);
@@ -2578,55 +3028,10 @@
         });
       });
 
-      /* ==============================================================
-         6. STUDIO TAB 3: LOCALE & VOICEOVER AX INSPECTOR
-      ============================================================== */
-      const NL = {
-        en: {
-          title: 'General Settings',
-          pill: 'Follows macOS',
-          r1: 'Global Keyboard Shortcuts', v1: 'Enabled',
-          r2: 'Accessibility Permission', v2: 'Granted',
-          r3: 'Export Configuration',
-          r4: 'Import Configuration'
-        },
-        vi: {
-          title: 'Cài đặt chung',
-          pill: 'Theo macOS',
-          r1: 'Phím tắt toàn cục', v1: 'Đang bật',
-          r2: 'Quyền Trợ năng', v2: 'Đã cấp quyền',
-          r3: 'Xuất cấu hình',
-          r4: 'Nhập cấu hình'
-        }
-      };
-
-      document.querySelectorAll('[data-nlang]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          document.querySelectorAll('[data-nlang]').forEach((b) => b.classList.toggle('is-active', b === btn));
-          const d = NL[btn.dataset.nlang];
-          document.getElementById('nlTitle').textContent = d.title;
-          document.getElementById('nlPill').textContent = d.pill;
-          document.getElementById('nlRow1').textContent = d.r1;
-          document.getElementById('nlVal1').textContent = d.v1;
-          document.getElementById('nlRow2').textContent = d.r2;
-          document.getElementById('nlVal2').textContent = d.v2;
-          document.getElementById('nlRow3').textContent = d.r3;
-          document.getElementById('nlRow4').textContent = d.r4;
-        });
-      });
-
-      const a11yWin = document.getElementById('a11yWin');
-      document.querySelectorAll('[data-a11y]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          document.querySelectorAll('[data-a11y]').forEach((b) => b.classList.toggle('is-active', b === btn));
-          a11yWin.classList.toggle('show-a11y', btn.dataset.a11y === 'on');
-        });
-      });
-
       /* Copy Build Command */
       const copyBtn = document.getElementById('copyBuildBtn');
       copyBtn.addEventListener('click', () => {
-        const text = `cmake -S . -B build/snap-debug -DWADA_BUILD_SNAP=ON -DWADA_BUILD_TESTS=ON\ncmake --build build/snap-debug --parallel\nctest --test-dir build/snap-debug --output-on-failure\nopen "build/snap-debug/Wada Snap.app"`;
+        const text = document.getElementById('buildCode')?.innerText || '';
         navigator.clipboard?.writeText(text);
         copyBtn.textContent = 'Copied!';
         setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1600);
