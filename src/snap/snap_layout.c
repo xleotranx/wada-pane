@@ -19,7 +19,7 @@ static void copy_str(char *dst, size_t cap, const char *src) {
     snprintf(dst, cap, "%s", src);
 }
 
-void snap_layout_builtin_fill(snap_layout *out) {
+static void snap_layout_builtin_fill(snap_layout *out) {
     if (!out) return;
     memset(out, 0, sizeof *out);
     copy_str(out->id, sizeof out->id, SNAP_BUILTIN_FILL_ID);
@@ -33,7 +33,7 @@ void snap_layout_builtin_fill(snap_layout *out) {
     out->zones[0].h = SNAP_GRID_SIZE;
 }
 
-void snap_layout_builtin_split(snap_layout *out) {
+static void snap_layout_builtin_split(snap_layout *out) {
     if (!out) return;
     memset(out, 0, sizeof *out);
     copy_str(out->id, sizeof out->id, SNAP_BUILTIN_SPLIT_ID);
@@ -78,7 +78,7 @@ void snap_tray_config_init_defaults(snap_tray_config *cfg) {
     cfg->dwell_ms = 500;
 }
 
-bool snap_zones_overlap(const snap_zone *a, const snap_zone *b) {
+static bool snap_zones_overlap(const snap_zone *a, const snap_zone *b) {
     if (!a || !b) return false;
     return (a->x < b->x + b->w) && (b->x < a->x + a->w) &&
            (a->y < b->y + b->h) && (b->y < a->y + a->h);
@@ -87,13 +87,7 @@ bool snap_zones_overlap(const snap_zone *a, const snap_zone *b) {
 wada_status snap_layout_validate(const snap_layout *layout, wada_err *err) {
     if (!layout) return wada_err_set(err, WADA_ERR_INVALID, "layout is NULL");
     if (!layout->id[0]) return wada_err_set(err, WADA_ERR_INVALID, "layout id is empty");
-    if (strlen(layout->id) >= SNAP_MAX_ID_BYTES) {
-        return wada_err_set(err, WADA_ERR_INVALID, "layout id too long");
-    }
     if (!layout->name[0]) return wada_err_set(err, WADA_ERR_INVALID, "layout name is empty");
-    if (strlen(layout->name) >= SNAP_MAX_NAME_BYTES) {
-        return wada_err_set(err, WADA_ERR_INVALID, "layout name exceeds 128 bytes");
-    }
     if (layout->zone_count <= 0 || layout->zone_count > SNAP_MAX_ZONES) {
         return wada_err_set(err, WADA_ERR_INVALID, "zone count out of range (%d)", layout->zone_count);
     }
@@ -434,9 +428,6 @@ wada_status snap_tray_set_ids(snap_tray_config *cfg, const snap_layout_set *layo
                             count, SNAP_MAX_STACKS);
     }
     for (int i = 0; i < count; i++) {
-        if (snap_layout_find(layouts, ids[i]) < 0) {
-            return wada_err_set(err, WADA_ERR_NOT_FOUND, "tray list names unknown layout %s", ids[i]);
-        }
         for (int j = 0; j < i; j++) {
             if (strcmp(ids[i], ids[j]) == 0) {
                 return wada_err_set(err, WADA_ERR_EXISTS, "tray list repeats %s", ids[i]);
@@ -451,7 +442,7 @@ wada_status snap_tray_set_ids(snap_tray_config *cfg, const snap_layout_set *layo
         copy_str(next.stacks[i].layout_ids[0], SNAP_MAX_ID_BYTES, ids[i]);
     }
     int visible = count > 0 ? count : 1;
-    if (visible > 8) visible = 8;
+    if (visible > SNAP_TRAY_MAX_VISIBLE) visible = SNAP_TRAY_MAX_VISIBLE;
     next.visible_stacks = visible;
 
     wada_status st = snap_tray_config_validate(&next, layouts, err);
@@ -460,7 +451,7 @@ wada_status snap_tray_set_ids(snap_tray_config *cfg, const snap_layout_set *layo
     return WADA_OK;
 }
 
-bool snap_rect_contains(snap_rect r, snap_point pt) {
+static bool snap_rect_contains(snap_rect r, snap_point pt) {
     return pt.x >= r.x && pt.x < (r.x + r.w) && pt.y >= r.y && pt.y < (r.y + r.h);
 }
 

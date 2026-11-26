@@ -125,37 +125,46 @@ static bool tray_has_id(const snap_settings_ui_state *s, const char *id) {
 
 enum { SNAP_TPL_FULL = 0, SNAP_TPL_HALVES, SNAP_TPL_THIRDS, SNAP_TPL_MAIN_SIDE, SNAP_TPL_QUARTERS, SNAP_TPL_COUNT };
 
-static const char *const k_template_keys[SNAP_TPL_COUNT] = {
-    "Full", "Halves", "Thirds", "Main + Side", "Quarters"
+typedef struct {
+    const char *key;
+    snap_zone zones[4];
+    int count;
+} snap_template;
+
+static const snap_template k_templates[SNAP_TPL_COUNT] = {
+    [SNAP_TPL_FULL] = {"Full", {{"z1", 0, 0, 12, 12}}, 1},
+    [SNAP_TPL_HALVES] = {"Halves", {{"z1", 0, 0, 6, 12}, {"z2", 6, 0, 6, 12}}, 2},
+    [SNAP_TPL_THIRDS] = {"Thirds",
+                         {{"z1", 0, 0, 4, 12}, {"z2", 4, 0, 4, 12}, {"z3", 8, 0, 4, 12}}, 3},
+    [SNAP_TPL_MAIN_SIDE] = {"Main + Side",
+                            {{"z1", 0, 0, 8, 12}, {"z2", 8, 0, 4, 6}, {"z3", 8, 6, 4, 6}}, 3},
+    [SNAP_TPL_QUARTERS] = {"Quarters",
+                           {{"z1", 0, 0, 6, 6}, {"z2", 6, 0, 6, 6},
+                            {"z3", 0, 6, 6, 6}, {"z4", 6, 6, 6, 6}}, 4},
 };
 
 static void layout_apply_template(snap_layout *lay, int tpl) {
-    lay->zone_count = 0;
-    switch (tpl) {
-        case SNAP_TPL_FULL:
-            lay->zones[lay->zone_count++] = (snap_zone){"z1", 0, 0, 12, 12};
-            break;
-        case SNAP_TPL_HALVES:
-            lay->zones[lay->zone_count++] = (snap_zone){"z1", 0, 0, 6, 12};
-            lay->zones[lay->zone_count++] = (snap_zone){"z2", 6, 0, 6, 12};
-            break;
-        case SNAP_TPL_THIRDS:
-            lay->zones[lay->zone_count++] = (snap_zone){"z1", 0, 0, 4, 12};
-            lay->zones[lay->zone_count++] = (snap_zone){"z2", 4, 0, 4, 12};
-            lay->zones[lay->zone_count++] = (snap_zone){"z3", 8, 0, 4, 12};
-            break;
-        case SNAP_TPL_MAIN_SIDE:
-            lay->zones[lay->zone_count++] = (snap_zone){"z1", 0, 0, 8, 12};
-            lay->zones[lay->zone_count++] = (snap_zone){"z2", 8, 0, 4, 6};
-            lay->zones[lay->zone_count++] = (snap_zone){"z3", 8, 6, 4, 6};
-            break;
-        default:
-            lay->zones[lay->zone_count++] = (snap_zone){"z1", 0, 0, 6, 6};
-            lay->zones[lay->zone_count++] = (snap_zone){"z2", 6, 0, 6, 6};
-            lay->zones[lay->zone_count++] = (snap_zone){"z3", 0, 6, 6, 6};
-            lay->zones[lay->zone_count++] = (snap_zone){"z4", 6, 6, 6, 6};
-            break;
+    const snap_template *t = (tpl >= 0 && tpl < SNAP_TPL_COUNT) ? &k_templates[tpl]
+                                                                : &k_templates[SNAP_TPL_QUARTERS];
+    lay->zone_count = t->count;
+    for (int i = 0; i < t->count; i++) lay->zones[i] = t->zones[i];
+}
+
+
+static void banner_msg(snap_settings_ui_state *s, const char *msg) {
+    snprintf(s->error_banner, sizeof s->error_banner, "%s", msg ? msg : "");
+}
+
+/* Persists a layout; on failure leaves the reason in the banner. */
+static bool save_or_banner(snap_settings_ui_state *s, const snap_layout *lay) {
+    wada_err err;
+    wada_err_clear(&err);
+    if ([s->agent saveCustomLayout:lay errorOut:&err]) {
+        s->error_banner[0] = '\0';
+        return true;
     }
+    banner_msg(s, wada_err_msg(&err));
+    return false;
 }
 
 /* Duplicate the split built-in (which also puts the copy in the tray), reshape
@@ -166,7 +175,7 @@ static bool create_layout(snap_settings_ui_state *s, int tpl) {
     if (![s->agent duplicateLayout:SNAP_BUILTIN_SPLIT_ID
                            newName:wada_tr("Custom Layout")
                           errorOut:&err]) {
-        snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_err_msg(&err));
+        banner_msg(s, wada_err_msg(&err));
         return false;
     }
     const snap_storage_snapshot *snap = [s->agent snapshot];
@@ -174,10 +183,7 @@ static bool create_layout(snap_settings_ui_state *s, int tpl) {
     int idx = snap->layouts.count - 1;
     snap_layout lay = snap->layouts.items[idx];
     layout_apply_template(&lay, tpl);
-    if (![s->agent saveCustomLayout:&lay errorOut:&err]) {
-        snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_err_msg(&err));
-        return false;
-    }
+    if (!save_or_banner(s, &lay)) return false;
     snprintf(s->edit_id, sizeof s->edit_id, "%s", lay.id);
     s->selected_zone_idx = 0;
     s->drag_mode = SNAP_GRID_DRAG_NONE;
@@ -423,11 +429,10 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
                         wada_err kerr;
                         wada_err_clear(&kerr);
                         if (snap_layout_update_zone(&edited, s->selected_zone_idx, &z, &kerr) == WADA_OK &&
-                            [s->agent saveCustomLayout:&edited errorOut:&kerr]) {
+                            save_or_banner(s, &edited)) {
                             lay = edited;
-                            s->error_banner[0] = '\0';
-                        } else {
-                            s->error_banner[0] = '\0';
+                        } else if (kerr.msg[0]) {
+                            banner_msg(s, wada_err_msg(&kerr));
                         }
                     }
                 }
@@ -496,11 +501,10 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
                     wada_err err;
                     wada_err_clear(&err);
                     wada_status st = snap_layout_update_zone(&edited, s->drag_zone_idx, &s->drag_draft, &err);
-                    if (st == WADA_OK && [s->agent saveCustomLayout:&edited errorOut:&err]) {
-                        s->error_banner[0] = '\0';
+                    if (st == WADA_OK && save_or_banner(s, &edited)) {
                         lay = edited;
-                    } else {
-                        snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_err_msg(&err));
+                    } else if (st != WADA_OK) {
+                        banner_msg(s, wada_err_msg(&err));
                     }
                 }
                 s->drag_mode = SNAP_GRID_DRAG_NONE;
@@ -526,13 +530,7 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
         snap_layout edited = lay;
         if (s->rename_buf[0]) {
             snprintf(edited.name, sizeof edited.name, "%s", s->rename_buf);
-            wada_err err;
-            wada_err_clear(&err);
-            if (![s->agent saveCustomLayout:&edited errorOut:&err]) {
-                snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_err_msg(&err));
-            } else {
-                s->error_banner[0] = '\0';
-            }
+            save_or_banner(s, &edited);
         }
     }
 
@@ -542,15 +540,13 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
             snap_layout edited = lay;
             wada_err aerr;
             wada_err_clear(&aerr);
-            if (snap_layout_add_zone(&edited, &fresh, &aerr) == WADA_OK &&
-                [s->agent saveCustomLayout:&edited errorOut:&aerr]) {
+            if (snap_layout_add_zone(&edited, &fresh, &aerr) == WADA_OK && save_or_banner(s, &edited)) {
                 s->selected_zone_idx = edited.zone_count - 1;
-                s->error_banner[0] = '\0';
             } else {
-                snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_tr("No free space left on 12×12 grid"));
+                banner_msg(s, wada_tr("No free space left on 12×12 grid"));
             }
         } else {
-            snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_tr("No free space left on 12×12 grid"));
+            banner_msg(s, wada_tr("No free space left on 12×12 grid"));
         }
     }
 
@@ -574,7 +570,7 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
                 open_editor(s, &next->layouts.items[next->layouts.count - 1]);
             }
         } else {
-            snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_err_msg(&err));
+            banner_msg(s, wada_err_msg(&err));
         }
     }
 
@@ -586,7 +582,7 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
             s->tray_count = 0; /* force a resync */
             s->error_banner[0] = '\0';
         } else {
-            snprintf(s->error_banner, sizeof s->error_banner, "%s", wada_err_msg(&err));
+            banner_msg(s, wada_err_msg(&err));
         }
     }
 }
@@ -596,6 +592,18 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
 /* One "+" menu for both ways a layout gets into the tray: start a new one from
  * a template, or bring back one that was removed (built-ins can never be
  * recreated, so this is their only way back). */
+/* A popover menu row. Overlay children report no rect, so the row sits in a
+ * box whose id gives the accessibility tree a frame. */
+static bool popover_row(cui_ctx *ui, const char *box_id, const char *label, const char *a11y_label) {
+    bool hit = false;
+    cui_box(ui, .id = box_id, .width = CUI_FILL) {
+        hit = cui_menu_item_ex(ui, label, &(cui_menu_item_opts){.icon = CUI_ICON_LAYOUT_DASHBOARD});
+    }
+    snap_a11y_add(SNAP_A11Y_BUTTON, a11y_label, NULL,
+                  cui_get_rect(ui, cui_make_id(ui, box_id)), true, false);
+    return hit;
+}
+
 static void compose_add_menu(cui_ctx *ui, snap_settings_ui_state *s, const snap_storage_snapshot *snap,
                              int *pending_template, char *pending_add) {
     cui_popover(ui, "add_pop", .placement = CUI_PLACE_BOTTOM_END, .width = 220, .pad = 6, .gap = 2) {
@@ -607,14 +615,7 @@ static void compose_add_menu(cui_ctx *ui, snap_settings_ui_state *s, const snap_
              * with an id and the box gives the frame. */
             char box_id[40];
             snprintf(box_id, sizeof box_id, "tpl_item_%d", t);
-            bool hit = false;
-            cui_box(ui, .id = box_id, .width = CUI_FILL) {
-                hit = cui_menu_item_ex(ui, wada_tr(k_template_keys[t]),
-                                       &(cui_menu_item_opts){.icon = CUI_ICON_LAYOUT_DASHBOARD});
-            }
-            snap_a11y_add(SNAP_A11Y_BUTTON, wada_tr(k_template_keys[t]), NULL,
-                          cui_get_rect(ui, cui_make_id(ui, box_id)), true, false);
-            if (hit) {
+            if (popover_row(ui, box_id, wada_tr(k_templates[t].key), wada_tr(k_templates[t].key))) {
                 *pending_template = t;
                 cui_popover_close(ui, "add_pop");
             }
@@ -633,16 +634,9 @@ static void compose_add_menu(cui_ctx *ui, snap_settings_ui_state *s, const snap_
             cui_push_id_int(ui, 100 + i);
             char box_id[40];
             snprintf(box_id, sizeof box_id, "add_item_%d", i);
-            bool hit = false;
-            cui_box(ui, .id = box_id, .width = CUI_FILL) {
-                hit = cui_menu_item_ex(ui, layout_display_name(lay),
-                                       &(cui_menu_item_opts){.icon = CUI_ICON_LAYOUT_DASHBOARD});
-            }
             char a11y_label[200];
             wada_trf(a11y_label, sizeof a11y_label, "%s %s", wada_tr("Add layout"), layout_display_name(lay));
-            snap_a11y_add(SNAP_A11Y_BUTTON, a11y_label, NULL,
-                          cui_get_rect(ui, cui_make_id(ui, box_id)), true, false);
-            if (hit) {
+            if (popover_row(ui, box_id, layout_display_name(lay), a11y_label)) {
                 snprintf(pending_add, SNAP_MAX_ID_BYTES, "%s", lay->id);
                 cui_popover_close(ui, "add_pop");
             }
@@ -1176,10 +1170,7 @@ static void settings_compose(cui_ctx *ui, void *user) {
 }
 - (BOOL)isAccessibilityTrusted { return getenv("WADA_SHOT_UNTRUSTED") == NULL; }
 - (BOOL)hasInputMonitoringAccess { return YES; }
-- (BOOL)isEventMonitorRunning { return YES; }
 - (snap_login_status)loginItemStatus { return SNAP_LOGIN_DISABLED; }
-- (const char *)lastStatusMessage { return ""; }
-- (BOOL)isTrayPreviewVisible { return NO; }
 @end
 
 

@@ -18,6 +18,7 @@
 #define SNAP_MAX_NAME_BYTES     128
 #define SNAP_MAX_ID_BYTES       64
 #define SNAP_MAX_STACKS         32
+#define SNAP_TRAY_MAX_VISIBLE    8  /* visible tray stacks on screen */
 #define SNAP_MAX_STACK_ITEMS    16
 #define SNAP_MAX_DISPLAYS       16
 #define SNAP_CONFIG_MAX_BYTES   (1024u * 1024u)
@@ -137,13 +138,10 @@ typedef struct snap_tray_hit {
 } snap_tray_hit;
 
 /* Built-ins & defaults */
-void snap_layout_builtin_fill(snap_layout *out);
-void snap_layout_builtin_split(snap_layout *out);
 void snap_layout_set_init_defaults(snap_layout_set *set);
 void snap_tray_config_init_defaults(snap_tray_config *cfg);
 
 /* Validation */
-bool snap_zones_overlap(const snap_zone *a, const snap_zone *b);
 wada_status snap_layout_validate(const snap_layout *layout, wada_err *err);
 wada_status snap_tray_config_validate(const snap_tray_config *cfg,
                                       const snap_layout_set *layouts,
@@ -184,7 +182,6 @@ wada_status snap_tray_stack_remove_item(snap_tray_config *cfg, int stack_idx, in
 wada_status snap_tray_stack_promote_item(snap_tray_config *cfg, int stack_idx, int slot_idx, wada_err *err);
 
 /* Coordinate & geometry helpers */
-bool snap_rect_contains(snap_rect r, snap_point pt);
 bool snap_zone_to_rect(const snap_zone *zone, snap_rect visible_frame, double gap_px, snap_rect *out);
 const snap_display *snap_display_at_point(const snap_display *displays, int count, snap_point pt);
 const snap_display *snap_display_find_primary(const snap_display *displays, int count);

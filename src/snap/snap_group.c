@@ -378,6 +378,22 @@ static const snap_display *resolve_target_display(const snap_group_entry *e,
     return snap_display_find_primary(displays, display_count);
 }
 
+/* Resolves the entry's target display and fills the plan item. Returns false
+ * (leaving the item untouched) when no display resolves. */
+static bool commit_target(snap_restore_item *item, snap_restore_action_kind kind,
+                          const snap_group_entry *e, uint64_t live_id,
+                          const snap_display *displays, int display_count) {
+    bool fb = false;
+    const snap_display *disp = resolve_target_display(e, displays, display_count, &fb);
+    if (!disp) return false;
+    item->kind = kind;
+    item->live_id = live_id;
+    item->target_display_id = disp->id;
+    item->target_frame = snap_rect_denormalize_clamped(e->norm_frame, disp->visible_frame);
+    item->fallback_to_primary = fb;
+    return true;
+}
+
 void snap_group_plan_restore(const snap_group *group,
                              const snap_live_window *live,
                              int live_count,
@@ -434,16 +450,10 @@ void snap_group_plan_restore(const snap_group *group,
             }
         }
         if (match_count == 1) {
-            bool fb = false;
-            const snap_display *disp = resolve_target_display(e, displays, display_count, &fb);
-            if (disp) {
+            if (commit_target(&out_plan->items[i], SNAP_RESTORE_MOVE, e,
+                              live[match_idx].live_id, displays, display_count)) {
                 reserved[match_idx] = true;
                 resolved[i] = true;
-                out_plan->items[i].kind = SNAP_RESTORE_MOVE;
-                out_plan->items[i].live_id = live[match_idx].live_id;
-                out_plan->items[i].target_display_id = disp->id;
-                out_plan->items[i].target_frame = snap_rect_denormalize_clamped(e->norm_frame, disp->visible_frame);
-                out_plan->items[i].fallback_to_primary = fb;
             }
         } else if (match_count > 1) {
             out_plan->items[i].kind = SNAP_RESTORE_SKIPPED_AMBIGUOUS;
@@ -489,16 +499,10 @@ void snap_group_plan_restore(const snap_group *group,
             }
         }
         if (match_count == 1) {
-            bool fb = false;
-            const snap_display *disp = resolve_target_display(e, displays, display_count, &fb);
-            if (disp) {
+            if (commit_target(&out_plan->items[i], SNAP_RESTORE_MOVE, e,
+                              live[match_idx].live_id, displays, display_count)) {
                 reserved[match_idx] = true;
                 resolved[i] = true;
-                out_plan->items[i].kind = SNAP_RESTORE_MOVE;
-                out_plan->items[i].live_id = live[match_idx].live_id;
-                out_plan->items[i].target_display_id = disp->id;
-                out_plan->items[i].target_frame = snap_rect_denormalize_clamped(e->norm_frame, disp->visible_frame);
-                out_plan->items[i].fallback_to_primary = fb;
             }
         } else if (match_count > 1) {
             out_plan->items[i].kind = SNAP_RESTORE_SKIPPED_AMBIGUOUS;
@@ -536,16 +540,10 @@ void snap_group_plan_restore(const snap_group *group,
             bool ax_conflict = (e->ax_identifier[0] && w->ax_identifier[0] &&
                                 strcmp(e->ax_identifier, w->ax_identifier) != 0);
             if (!ax_conflict) {
-                bool fb = false;
-                const snap_display *disp = resolve_target_display(e, displays, display_count, &fb);
-                if (disp) {
+                if (commit_target(&out_plan->items[i], SNAP_RESTORE_MOVE, e,
+                                  w->live_id, displays, display_count)) {
                     reserved[unreserved_idx] = true;
                     resolved[i] = true;
-                    out_plan->items[i].kind = SNAP_RESTORE_MOVE;
-                    out_plan->items[i].live_id = w->live_id;
-                    out_plan->items[i].target_display_id = disp->id;
-                    out_plan->items[i].target_frame = snap_rect_denormalize_clamped(e->norm_frame, disp->visible_frame);
-                    out_plan->items[i].fallback_to_primary = fb;
                 }
             }
         } else if (unreserved_count > 0 && saved_for_bundle > 1) {
@@ -561,13 +559,7 @@ void snap_group_plan_restore(const snap_group *group,
         const snap_group_entry *e = &group->windows[i];
         if (!e->launch_if_missing || !e->app_path[0]) continue;
 
-        bool fb = false;
-        const snap_display *disp = resolve_target_display(e, displays, display_count, &fb);
-        if (disp) {
-            out_plan->items[i].kind = SNAP_RESTORE_LAUNCH;
-            out_plan->items[i].target_display_id = disp->id;
-            out_plan->items[i].target_frame = snap_rect_denormalize_clamped(e->norm_frame, disp->visible_frame);
-            out_plan->items[i].fallback_to_primary = fb;
+        if (commit_target(&out_plan->items[i], SNAP_RESTORE_LAUNCH, e, 0, displays, display_count)) {
             resolved[i] = true;
         }
     }

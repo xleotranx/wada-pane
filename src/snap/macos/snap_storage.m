@@ -40,7 +40,27 @@ static wada_slice slice_from_data(NSData *d) {
     return sl;
 }
 
-static bool generate_salt_hex(char out[65]) {
+/* Version gate shared by the stored-record decoders. Records read leniently
+ * (the import path) skip it entirely. */
+static wada_status check_record_version(NSDictionary *dict, bool required, bool *unknown,
+                                       const char *what, wada_err *err) {
+    if (!required) return WADA_OK;
+    NSNumber *ver = dict[@"version"];
+    if (![ver isKindOfClass:[NSNumber class]]) {
+        return wada_err_set(err, WADA_ERR_INVALID, "%s missing version", what);
+    }
+    if (ver.intValue > SNAP_RECORD_VERSION) {
+        if (unknown) *unknown = true;
+        return wada_err_set(err, WADA_ERR_UNSUPPORTED, "%s version %d is newer than supported (%d)",
+                            what, ver.intValue, SNAP_RECORD_VERSION);
+    }
+    if (ver.intValue < 1) {
+        return wada_err_set(err, WADA_ERR_INVALID, "%s version %d invalid", what, ver.intValue);
+    }
+    return WADA_OK;
+}
+
+static void generate_salt_hex(char out[65]) {
     uint8_t bytes[32];
     if (SecRandomCopyBytes(kSecRandomDefault, sizeof bytes, bytes) != errSecSuccess) {
         arc4random_buf(bytes, sizeof bytes);
@@ -51,7 +71,6 @@ static bool generate_salt_hex(char out[65]) {
         out[i * 2 + 1] = hex[bytes[i] & 0xf];
     }
     out[64] = '\0';
-    return true;
 }
 
 bool snap_storage_resolve_dir(char *out, size_t cap, wada_err *err) {
@@ -125,20 +144,8 @@ static wada_status decode_layout_dict(NSDictionary *dict, bool require_version,
     if (![dict isKindOfClass:[NSDictionary class]]) {
         return wada_err_set(err, WADA_ERR_INVALID, "layout record is not a JSON object");
     }
-    if (require_version) {
-        NSNumber *ver = dict[@"version"];
-        if (![ver isKindOfClass:[NSNumber class]]) {
-            return wada_err_set(err, WADA_ERR_INVALID, "layout missing version");
-        }
-        if (ver.intValue > SNAP_RECORD_VERSION) {
-            if (out_unknown_ver) *out_unknown_ver = true;
-            return wada_err_set(err, WADA_ERR_UNSUPPORTED, "layout version %d is newer than supported (%d)",
-                                ver.intValue, SNAP_RECORD_VERSION);
-        }
-        if (ver.intValue < 1) {
-            return wada_err_set(err, WADA_ERR_INVALID, "layout version %d invalid", ver.intValue);
-        }
-    }
+    wada_status vst = check_record_version(dict, require_version, out_unknown_ver, "layout", err);
+    if (vst != WADA_OK) return vst;
     NSString *lid = dict[@"id"];
     NSString *name = dict[@"name"];
     NSArray *zones = dict[@"zones"];
@@ -208,20 +215,8 @@ static wada_status decode_tray_dict(NSDictionary *dict, bool require_version,
     if (![dict isKindOfClass:[NSDictionary class]]) {
         return wada_err_set(err, WADA_ERR_INVALID, "tray record is not a JSON object");
     }
-    if (require_version) {
-        NSNumber *ver = dict[@"version"];
-        if (![ver isKindOfClass:[NSNumber class]]) {
-            return wada_err_set(err, WADA_ERR_INVALID, "tray missing version");
-        }
-        if (ver.intValue > SNAP_RECORD_VERSION) {
-            if (out_unknown_ver) *out_unknown_ver = true;
-            return wada_err_set(err, WADA_ERR_UNSUPPORTED, "tray version %d is newer than supported (%d)",
-                                ver.intValue, SNAP_RECORD_VERSION);
-        }
-        if (ver.intValue < 1) {
-            return wada_err_set(err, WADA_ERR_INVALID, "tray version invalid");
-        }
-    }
+    wada_status vst = check_record_version(dict, require_version, out_unknown_ver, "tray", err);
+    if (vst != WADA_OK) return vst;
     NSArray *stacks = dict[@"stacks"];
     if (![stacks isKindOfClass:[NSArray class]] || stacks.count > SNAP_MAX_STACKS) {
         return wada_err_set(err, WADA_ERR_INVALID, "tray stacks invalid");
@@ -618,45 +613,54 @@ wada_status snap_storage_load_snapshot(snap_storage *st, snap_storage_snapshot *
 
 /* ---- Mutations ---- */
 
-wada_status snap_storage_save_prefs(snap_storage *st, const snap_prefs *prefs, wada_err *err) {
-    if (!st || !prefs) return wada_err_set(err, WADA_ERR_INVALID, "save_prefs args");
+/* One write transaction on the storage queue: begin, body, rollback on
+ * failure, commit on success. `*err` receives the failure detail. */
+typedef wada_status (^snap_txn_body)(wada_txn *txn, wada_err *e);
+
+static wada_status write_txn(snap_storage *st, wada_err *err, snap_txn_body body) {
     __block wada_status rc = WADA_OK;
     __block wada_err local_err;
     wada_err_clear(&local_err);
-
     dispatch_sync(st->queue, ^{
-        wada_txn *txn = NULL;
-        rc = st->ops->begin(st->store, WADA_STORE_WRITE, &txn, &local_err);
-        if (rc != WADA_OK) return;
-
-        const char *paused_s = prefs->paused ? "1" : "0";
-        const char *hotkeys_s = prefs->hotkeys_enabled ? "1" : "0";
-        const char *onboarded_s = prefs->onboarded ? "1" : "0";
-        const char *theme_s = prefs->light_theme ? "light" : "dark";
-        const char *lang_s = prefs->lang[0] ? prefs->lang : "en";
-
-        rc = st->ops->put(txn, slice_from_str("settings/snap/paused"), slice_from_str(paused_s), &local_err);
-        if (rc == WADA_OK) {
-            rc = st->ops->put(txn, slice_from_str("settings/snap/hotkeys"), slice_from_str(hotkeys_s), &local_err);
-        }
-        if (rc == WADA_OK) {
-            rc = st->ops->put(txn, slice_from_str("settings/snap/onboarded"), slice_from_str(onboarded_s), &local_err);
-        }
-        if (rc == WADA_OK) {
-            rc = st->ops->put(txn, slice_from_str("settings/snap/theme"), slice_from_str(theme_s), &local_err);
-        }
-        if (rc == WADA_OK) {
-            rc = st->ops->put(txn, slice_from_str("settings/snap/lang"), slice_from_str(lang_s), &local_err);
-        }
-
-        if (rc == WADA_OK) {
+        @autoreleasepool {
+            wada_txn *txn = NULL;
+            rc = st->ops->begin(st->store, WADA_STORE_WRITE, &txn, &local_err);
+            if (rc != WADA_OK) return;
+            rc = body(txn, &local_err);
+            if (rc != WADA_OK) {
+                st->ops->rollback(txn);
+                return;
+            }
             rc = st->ops->commit(txn, &local_err);
-        } else {
-            st->ops->rollback(txn);
         }
     });
     if (rc != WADA_OK && err) *err = local_err;
     return rc;
+}
+
+/* Writes one key/value row per prefs field. */
+static wada_status put_prefs(snap_storage *st, wada_txn *txn, const snap_prefs *prefs, wada_err *e) {
+    const char *theme = prefs->light_theme ? "light" : "dark";
+    const char *lang = prefs->lang[0] ? prefs->lang : "en";
+    const struct { const char *key; const char *val; } rows[] = {
+        {"settings/snap/paused", prefs->paused ? "1" : "0"},
+        {"settings/snap/hotkeys", prefs->hotkeys_enabled ? "1" : "0"},
+        {"settings/snap/onboarded", prefs->onboarded ? "1" : "0"},
+        {"settings/snap/theme", theme},
+        {"settings/snap/lang", lang},
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        wada_status rc = st->ops->put(txn, slice_from_str(rows[i].key), slice_from_str(rows[i].val), e);
+        if (rc != WADA_OK) return rc;
+    }
+    return WADA_OK;
+}
+
+wada_status snap_storage_save_prefs(snap_storage *st, const snap_prefs *prefs, wada_err *err) {
+    if (!st || !prefs) return wada_err_set(err, WADA_ERR_INVALID, "save_prefs args");
+    return write_txn(st, err, ^wada_status(wada_txn *txn, wada_err *e) {
+        return put_prefs(st, txn, prefs, e);
+    });
 }
 
 wada_status snap_storage_save_layout(snap_storage *st, const snap_layout *layout, wada_err *err) {
@@ -670,38 +674,22 @@ wada_status snap_storage_save_layout_and_tray(snap_storage *st, const snap_layou
     wada_status vst = snap_layout_validate(layout, err);
     if (vst != WADA_OK) return vst;
 
-    __block wada_status rc = WADA_OK;
-    __block wada_err local_err;
-    wada_err_clear(&local_err);
-
-    dispatch_sync(st->queue, ^{
-        @autoreleasepool {
-            NSData *data = json_bytes(encode_layout_dict(layout), false, &local_err);
-            if (!data) { rc = WADA_ERR_INVALID; return; }
-            NSData *tray_data = nil;
-            if (updated_tray) {
-                tray_data = json_bytes(encode_tray_dict(updated_tray), false, &local_err);
-                if (!tray_data) { rc = WADA_ERR_INVALID; return; }
-            }
-            char key[128];
-            snprintf(key, sizeof key, "snap/layout/%s", layout->id);
-
-            wada_txn *txn = NULL;
-            rc = st->ops->begin(st->store, WADA_STORE_WRITE, &txn, &local_err);
-            if (rc != WADA_OK) return;
-            rc = st->ops->put(txn, slice_from_str(key), slice_from_data(data), &local_err);
-            if (rc == WADA_OK && tray_data) {
-                rc = st->ops->put(txn, slice_from_str("snap/tray/config"), slice_from_data(tray_data), &local_err);
-            }
-            if (rc != WADA_OK) {
-                st->ops->rollback(txn);
-                return;
-            }
-            rc = st->ops->commit(txn, &local_err);
+    return write_txn(st, err, ^wada_status(wada_txn *txn, wada_err *e) {
+        NSData *data = json_bytes(encode_layout_dict(layout), false, e);
+        if (!data) return WADA_ERR_INVALID;
+        NSData *tray_data = nil;
+        if (updated_tray) {
+            tray_data = json_bytes(encode_tray_dict(updated_tray), false, e);
+            if (!tray_data) return WADA_ERR_INVALID;
         }
+        char key[128];
+        snprintf(key, sizeof key, "snap/layout/%s", layout->id);
+        wada_status rc = st->ops->put(txn, slice_from_str(key), slice_from_data(data), e);
+        if (rc == WADA_OK && tray_data) {
+            rc = st->ops->put(txn, slice_from_str("snap/tray/config"), slice_from_data(tray_data), e);
+        }
+        return rc;
     });
-    if (rc != WADA_OK && err) *err = local_err;
-    return rc;
 }
 
 wada_status snap_storage_delete_layout(snap_storage *st, const char *layout_id,
@@ -713,113 +701,51 @@ wada_status snap_storage_delete_layout(snap_storage *st, const char *layout_id,
         return wada_err_set(err, WADA_ERR_INVALID, "cannot delete built-in layout");
     }
 
-    __block wada_status rc = WADA_OK;
-    __block wada_err local_err;
-    wada_err_clear(&local_err);
-
-    dispatch_sync(st->queue, ^{
-        @autoreleasepool {
-            NSData *tray_data = nil;
-            if (updated_tray) {
-                tray_data = json_bytes(encode_tray_dict(updated_tray), false, &local_err);
-                if (!tray_data) { rc = WADA_ERR_INVALID; return; }
-            }
-            char key[128];
-            snprintf(key, sizeof key, "snap/layout/%s", layout_id);
-
-            wada_txn *txn = NULL;
-            rc = st->ops->begin(st->store, WADA_STORE_WRITE, &txn, &local_err);
-            if (rc != WADA_OK) return;
-            rc = st->ops->del(txn, slice_from_str(key), &local_err);
-            if (rc == WADA_OK && tray_data) {
-                rc = st->ops->put(txn, slice_from_str("snap/tray/config"), slice_from_data(tray_data), &local_err);
-            }
-            if (rc != WADA_OK) {
-                st->ops->rollback(txn);
-                return;
-            }
-            rc = st->ops->commit(txn, &local_err);
+    return write_txn(st, err, ^wada_status(wada_txn *txn, wada_err *e) {
+        NSData *tray_data = nil;
+        if (updated_tray) {
+            tray_data = json_bytes(encode_tray_dict(updated_tray), false, e);
+            if (!tray_data) return WADA_ERR_INVALID;
         }
+        char key[128];
+        snprintf(key, sizeof key, "snap/layout/%s", layout_id);
+        wada_status rc = st->ops->del(txn, slice_from_str(key), e);
+        if (rc == WADA_OK && tray_data) {
+            rc = st->ops->put(txn, slice_from_str("snap/tray/config"), slice_from_data(tray_data), e);
+        }
+        return rc;
     });
-    if (rc != WADA_OK && err) *err = local_err;
-    return rc;
 }
 
 wada_status snap_storage_save_tray(snap_storage *st, const snap_tray_config *tray, wada_err *err) {
     if (!st || !tray) return wada_err_set(err, WADA_ERR_INVALID, "save_tray args");
-    __block wada_status rc = WADA_OK;
-    __block wada_err local_err;
-    wada_err_clear(&local_err);
-
-    dispatch_sync(st->queue, ^{
-        @autoreleasepool {
-            NSData *data = json_bytes(encode_tray_dict(tray), false, &local_err);
-            if (!data) { rc = WADA_ERR_INVALID; return; }
-            wada_txn *txn = NULL;
-            rc = st->ops->begin(st->store, WADA_STORE_WRITE, &txn, &local_err);
-            if (rc != WADA_OK) return;
-            rc = st->ops->put(txn, slice_from_str("snap/tray/config"), slice_from_data(data), &local_err);
-            if (rc != WADA_OK) {
-                st->ops->rollback(txn);
-                return;
-            }
-            rc = st->ops->commit(txn, &local_err);
-        }
+    return write_txn(st, err, ^wada_status(wada_txn *txn, wada_err *e) {
+        NSData *data = json_bytes(encode_tray_dict(tray), false, e);
+        if (!data) return WADA_ERR_INVALID;
+        return st->ops->put(txn, slice_from_str("snap/tray/config"), slice_from_data(data), e);
     });
-    if (rc != WADA_OK && err) *err = local_err;
-    return rc;
 }
 
 wada_status snap_storage_save_group(snap_storage *st, const snap_group *group, wada_err *err) {
     if (!st || !group || !group->id[0] || !group->name[0]) {
         return wada_err_set(err, WADA_ERR_INVALID, "save_group args");
     }
-    __block wada_status rc = WADA_OK;
-    __block wada_err local_err;
-    wada_err_clear(&local_err);
-
-    dispatch_sync(st->queue, ^{
-        @autoreleasepool {
-            NSData *data = json_bytes(encode_group_dict(group), false, &local_err);
-            if (!data) { rc = WADA_ERR_INVALID; return; }
-            char key[128];
-            snprintf(key, sizeof key, "snap/group/%s", group->id);
-            wada_txn *txn = NULL;
-            rc = st->ops->begin(st->store, WADA_STORE_WRITE, &txn, &local_err);
-            if (rc != WADA_OK) return;
-            rc = st->ops->put(txn, slice_from_str(key), slice_from_data(data), &local_err);
-            if (rc != WADA_OK) {
-                st->ops->rollback(txn);
-                return;
-            }
-            rc = st->ops->commit(txn, &local_err);
-        }
+    return write_txn(st, err, ^wada_status(wada_txn *txn, wada_err *e) {
+        NSData *data = json_bytes(encode_group_dict(group), false, e);
+        if (!data) return WADA_ERR_INVALID;
+        char key[128];
+        snprintf(key, sizeof key, "snap/group/%s", group->id);
+        return st->ops->put(txn, slice_from_str(key), slice_from_data(data), e);
     });
-    if (rc != WADA_OK && err) *err = local_err;
-    return rc;
 }
 
 wada_status snap_storage_delete_group(snap_storage *st, const char *group_id, wada_err *err) {
     if (!st || !group_id || !group_id[0]) return wada_err_set(err, WADA_ERR_INVALID, "delete_group args");
-    __block wada_status rc = WADA_OK;
-    __block wada_err local_err;
-    wada_err_clear(&local_err);
-
-    dispatch_sync(st->queue, ^{
+    return write_txn(st, err, ^wada_status(wada_txn *txn, wada_err *e) {
         char key[128];
         snprintf(key, sizeof key, "snap/group/%s", group_id);
-        wada_txn *txn = NULL;
-        rc = st->ops->begin(st->store, WADA_STORE_WRITE, &txn, &local_err);
-        if (rc != WADA_OK) return;
-        rc = st->ops->del(txn, slice_from_str(key), &local_err);
-        if (rc != WADA_OK) {
-            st->ops->rollback(txn);
-            return;
-        }
-        rc = st->ops->commit(txn, &local_err);
+        return st->ops->del(txn, slice_from_str(key), e);
     });
-    if (rc != WADA_OK && err) *err = local_err;
-    return rc;
 }
 
 /* ---- Bounded JSON Config Import / Export ---- */

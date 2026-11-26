@@ -251,9 +251,6 @@ static NSString *snap_a11y_role_name(int role) {
 
 - (NSArray<NSDictionary *> *)accessibilityTreeSnapshot {
     NSMutableArray *out = [NSMutableArray array];
-    for (NSDictionary *unused in [self accessibilityChildren]) {
-        (void)unused;
-    }
     int n = snap_a11y_count();
     for (int i = 0; i < n; i++) {
         const snap_a11y_item *it = snap_a11y_at(i);

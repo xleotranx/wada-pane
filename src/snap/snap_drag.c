@@ -20,6 +20,18 @@ static bool hit_equal(const snap_tray_hit *a, const snap_tray_hit *b) {
     return a->stack_index == b->stack_index && a->slot_index == b->slot_index;
 }
 
+/* Hover and dwell only exist while the tray is shown. */
+static void clear_dwell(snap_drag_state *sm) {
+    sm->dwell_active = false;
+    sm->dwell_stack = -1;
+    sm->dwell_slot = -1;
+}
+
+static void clear_hover(snap_drag_state *sm) {
+    clear_dwell(sm);
+    memset(&sm->current_hit, 0, sizeof sm->current_hit);
+}
+
 static void recompute_tray(snap_drag_state *sm,
                            const snap_display *disp,
                            const snap_layout_set *layouts,
@@ -45,12 +57,7 @@ static bool update_reveal(snap_drag_state *sm, snap_point pt) {
     } else if (was && pt.y > bottom + SNAP_DRAG_HIDE_MARGIN_PT) {
         sm->tray_revealed = false;
     }
-    if (!sm->tray_revealed) {
-        memset(&sm->current_hit, 0, sizeof sm->current_hit);
-        sm->dwell_active = false;
-        sm->dwell_stack = -1;
-        sm->dwell_slot = -1;
-    }
+    if (!sm->tray_revealed) clear_hover(sm);
     return was != sm->tray_revealed;
 }
 
@@ -65,10 +72,6 @@ void snap_drag_init(snap_drag_state *sm, const snap_drag_config *cfg) {
         sm->cfg.size_tolerance_pt = SNAP_DRAG_DEFAULT_SIZE_TOLERANCE_PT;
         sm->cfg.timeout_ms = SNAP_DRAG_DEFAULT_TIMEOUT_MS;
     }
-    if (sm->cfg.pointer_threshold_pt <= 0.0) sm->cfg.pointer_threshold_pt = SNAP_DRAG_DEFAULT_MOVE_THRESHOLD_PT;
-    if (sm->cfg.window_threshold_pt <= 0.0) sm->cfg.window_threshold_pt = SNAP_DRAG_DEFAULT_WIN_THRESHOLD_PT;
-    if (sm->cfg.size_tolerance_pt <= 0.0) sm->cfg.size_tolerance_pt = SNAP_DRAG_DEFAULT_SIZE_TOLERANCE_PT;
-    if (sm->cfg.timeout_ms == 0) sm->cfg.timeout_ms = SNAP_DRAG_DEFAULT_TIMEOUT_MS;
     reset_overrides(sm);
 }
 
@@ -78,13 +81,10 @@ void snap_drag_cancel(snap_drag_state *sm) {
     sm->phase = SNAP_DRAG_IDLE;
     sm->window_id = 0;
     sm->active_display_id = 0;
-    sm->dwell_active = false;
-    sm->dwell_stack = -1;
-    sm->dwell_slot = -1;
+    clear_hover(sm);
     sm->dwell_start_ms = 0;
     sm->tray_revealed = false;
     memset(&sm->tray_geom, 0, sizeof sm->tray_geom);
-    memset(&sm->current_hit, 0, sizeof sm->current_hit);
     reset_overrides(sm);
 }
 
@@ -185,10 +185,7 @@ bool snap_drag_mouse_move(snap_drag_state *sm,
 
     if (disp->id != sm->active_display_id) {
         /* Crossing to another display clears hover and stack dwell, relocates tray. */
-        sm->dwell_active = false;
-        sm->dwell_stack = -1;
-        sm->dwell_slot = -1;
-        memset(&sm->current_hit, 0, sizeof sm->current_hit);
+        clear_hover(sm);
         recompute_tray(sm, disp, layouts, tray_cfg);
         sm->tray_revealed = false;   /* a new display's tray earns its own reveal */
         changed = true;
@@ -213,9 +210,7 @@ bool snap_drag_mouse_move(snap_drag_state *sm,
             sm->dwell_start_ms = now_ms;
         }
     } else {
-        sm->dwell_active = false;
-        sm->dwell_stack = -1;
-        sm->dwell_slot = -1;
+        clear_dwell(sm);
     }
 
     return changed;
@@ -240,9 +235,7 @@ bool snap_drag_tick(snap_drag_state *sm,
             if (sm->dwell_stack >= 0 && sm->dwell_stack < SNAP_MAX_STACKS) {
                 sm->front_overrides[sm->dwell_stack] = sm->dwell_slot;
             }
-            sm->dwell_active = false;
-            sm->dwell_stack = -1;
-            sm->dwell_slot = -1;
+            clear_dwell(sm);
 
             const snap_display *disp = snap_display_at_point(displays, display_count, sm->last_pt);
             if (disp && sm->tray_revealed) {

@@ -19,15 +19,11 @@ typedef enum snap_login_status {
 - (const snap_storage_snapshot *)snapshot;
 - (BOOL)isAccessibilityTrusted;
 - (BOOL)hasInputMonitoringAccess;
-- (BOOL)isEventMonitorRunning;
 - (snap_login_status)loginItemStatus;
-- (const char *)lastStatusMessage;
-- (BOOL)isTrayPreviewVisible;
 @optional
 - (void)setPaused:(BOOL)paused;
 - (void)setHotkeysEnabled:(BOOL)enabled;
 - (void)setLoginItemEnabled:(BOOL)enabled;
-- (void)requestAccessibilityPrompt;
 - (void)openAccessibilitySettings;
 - (void)openInputMonitoringSettings;
 - (void)recheckPermissions;
@@ -35,7 +31,6 @@ typedef enum snap_login_status {
 - (BOOL)duplicateLayout:(const char *)srcId newName:(const char *)newName errorOut:(wada_err *)err;
 - (BOOL)deleteLayout:(const char *)layoutId errorOut:(wada_err *)err;
 - (BOOL)saveTrayConfig:(const snap_tray_config *)tray errorOut:(wada_err *)err;
-- (void)updateTrayConfigDraft:(const snap_tray_config *)tray;
 - (void)setTrayPreviewVisible:(BOOL)visible;
 - (void)exportConfigInteractive;
 - (void)importConfigInteractive;
@@ -46,15 +41,12 @@ typedef enum snap_login_status {
 - (const snap_storage_snapshot *)snapshot;
 - (BOOL)isAccessibilityTrusted;
 - (BOOL)hasInputMonitoringAccess;
-- (BOOL)isEventMonitorRunning;
 - (snap_login_status)loginItemStatus;
-- (const char *)lastStatusMessage;
 
 /* User actions invoked by menu bar or Settings */
 - (void)setPaused:(BOOL)paused;
 - (void)setHotkeysEnabled:(BOOL)enabled;
 - (void)setLoginItemEnabled:(BOOL)enabled;
-- (void)requestAccessibilityPrompt;
 - (void)openAccessibilitySettings;
 - (void)openInputMonitoringSettings;
 - (void)recheckPermissions;
@@ -66,9 +58,7 @@ typedef enum snap_login_status {
 - (BOOL)duplicateLayout:(const char *)srcId newName:(const char *)newName errorOut:(wada_err *)err;
 - (BOOL)deleteLayout:(const char *)layoutId errorOut:(wada_err *)err;
 - (BOOL)saveTrayConfig:(const snap_tray_config *)tray errorOut:(wada_err *)err;
-- (void)updateTrayConfigDraft:(const snap_tray_config *)tray;
 - (void)setTrayPreviewVisible:(BOOL)visible;
-- (BOOL)isTrayPreviewVisible;
 
 /* Config import / export (runs native NSOpenPanel / NSSavePanel) */
 - (void)exportConfigInteractive;

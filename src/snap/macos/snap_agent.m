@@ -41,8 +41,6 @@ static void snap_system_lang(char *out, size_t cap) {
     /* Storage & in-memory read-only snapshot on main thread */
     snap_storage *_storage;
     snap_storage_snapshot _snapshot;
-    NSTimer *_traySaveTimer;
-    BOOL _traySaveDirty;
 
     /* Displays & drag state machine */
     snap_display _displays[SNAP_MAX_DISPLAYS];
@@ -69,15 +67,11 @@ static void snap_system_lang(char *out, size_t cap) {
     NSStatusItem *_statusItem;
     SnapOverlayController *_overlay;
     SnapSettingsController *_settings;
-    char _lastStatus[256];
 }
 
 - (const snap_storage_snapshot *)snapshot { return &_snapshot; }
 - (BOOL)isAccessibilityTrusted { return snap_ax_is_trusted(false); }
 - (BOOL)hasInputMonitoringAccess { return snap_input_has_listen_access(); }
-- (BOOL)isEventMonitorRunning { return snap_input_is_running(_input); }
-- (const char *)lastStatusMessage { return _lastStatus; }
-- (BOOL)isTrayPreviewVisible { return _trayPreviewVisible; }
 
 - (snap_login_status)loginItemStatus {
     if (@available(macOS 13.0, *)) {
@@ -94,20 +88,12 @@ static void snap_system_lang(char *out, size_t cap) {
         SMAppService *svc = [SMAppService mainAppService];
         if (enabled) [svc registerAndReturnError:&err];
         else [svc unregisterAndReturnError:&err];
-        if (err) {
-            snprintf(_lastStatus, sizeof _lastStatus, "%s", err.localizedDescription.UTF8String);
-        }
     }
     [_settings reloadFromAgent];
 }
 
-- (void)setStatusMsg:(const char *)msg {
-    snprintf(_lastStatus, sizeof _lastStatus, "%s", msg ? msg : "");
-    [_settings reloadFromAgent];
-}
-
 - (void)showToastMsg:(const char *)msg {
-    [self setStatusMsg:msg];
+    [_settings reloadFromAgent];
     if (!msg || !msg[0] || !_overlay) return;
     _displayCount = snap_displays_query(_displays);
     const snap_display *primary = snap_display_find_primary(_displays, _displayCount);
@@ -154,11 +140,9 @@ static void snap_system_lang(char *out, size_t cap) {
     if (_storage) {
         if (snap_storage_load_snapshot(_storage, &_snapshot, &err) != WADA_OK) {
             _snapshot.prefs.paused = true;
-            snprintf(_lastStatus, sizeof _lastStatus, "Storage load error: %s", wada_err_msg(&err));
         }
     } else {
         _snapshot.prefs.paused = true;
-        snprintf(_lastStatus, sizeof _lastStatus, "Storage unavailable: %s", wada_err_msg(&err));
     }
 
     snap_system_lang(_snapshot.prefs.lang, sizeof _snapshot.prefs.lang);
@@ -192,7 +176,6 @@ static void snap_system_lang(char *out, size_t cap) {
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     (void)notification;
-    [self flushPendingTraySave];
     [self cancelActiveDrag];
     [_tickTimer invalidate];
     _tickTimer = nil;
@@ -371,7 +354,13 @@ static void snap_system_lang(char *out, size_t cap) {
     atomic_store(&_hasUndo, _undoWindow != NULL);
 }
 
-- (void)snapFocusedWithZone:(snap_zone)zone {
+/* Shared skeleton for the focused-window commands: resolve the window on the
+ * AX queue, let `compute` derive a target frame from the display snapshot,
+ * apply it, record undo, then report on the main queue. */
+- (void)applyToFocusedWindow:(BOOL (^)(const snap_display *items, int count,
+                                       const snap_display *cur, const snap_rect *cur_frame,
+                                       snap_rect *target))compute
+               successToast:(const char *)successToast {
     if (!snap_ax_is_trusted(false)) {
         [self openSettingsOnTab:SNAP_SETTINGS_TAB_GENERAL];
         return;
@@ -379,7 +368,6 @@ static void snap_system_lang(char *out, size_t cap) {
     typedef struct { int count; snap_display items[SNAP_MAX_DISPLAYS]; } disp_snap;
     disp_snap ds;
     ds.count = snap_displays_query(ds.items);
-    double gap = _snapshot.tray.gap_px;
 
     dispatch_async(_axQueue, ^{
         snap_rect curFrame;
@@ -387,9 +375,9 @@ static void snap_system_lang(char *out, size_t cap) {
         snap_window_ref *ref = snap_window_resolve_focused(&curFrame, &did);
         if (!ref) return;
         snap_point center = {curFrame.x + curFrame.w * 0.5, curFrame.y + curFrame.h * 0.5};
-        const snap_display *disp = snap_display_at_point(ds.items, ds.count, center);
+        const snap_display *cur = snap_display_at_point(ds.items, ds.count, center);
         snap_rect target;
-        if (disp && snap_zone_to_rect(&zone, disp->visible_frame, gap, &target)) {
+        if (compute(ds.items, ds.count, cur, &curFrame, &target)) {
             snap_rect settled;
             snap_apply_result res = snap_window_apply_frame(ref, target, &settled);
             if (res == SNAP_APPLY_OK || res == SNAP_APPLY_CLAMPED) {
@@ -397,7 +385,9 @@ static void snap_system_lang(char *out, size_t cap) {
             }
             dispatch_async(dispatch_get_main_queue(), ^{
                 [self rebuildMenu];
-                if (res == SNAP_APPLY_CLAMPED) {
+                if (res == SNAP_APPLY_OK && successToast) {
+                    [self showToastMsg:wada_tr(successToast)];
+                } else if (res == SNAP_APPLY_CLAMPED) {
                     [self showToastMsg:wada_tr("Window could only be partly arranged (clamped by app).")];
                 } else if (res == SNAP_APPLY_FAILED) {
                     [self showToastMsg:wada_tr("Window arrangement failed and could not be fully restored.")];
@@ -408,53 +398,39 @@ static void snap_system_lang(char *out, size_t cap) {
     });
 }
 
+- (void)snapFocusedWithZone:(snap_zone)zone {
+    double gap = _snapshot.tray.gap_px;
+    [self applyToFocusedWindow:^BOOL(const snap_display *items, int count, const snap_display *cur,
+                                     const snap_rect *cur_frame, snap_rect *target) {
+        (void)items; (void)count; (void)cur_frame;
+        return cur && snap_zone_to_rect(&zone, cur->visible_frame, gap, target);
+    } successToast:NULL];
+}
+
 - (void)moveFocusedToNextDisplay {
     if (!snap_ax_is_trusted(false)) {
         [self openSettingsOnTab:SNAP_SETTINGS_TAB_GENERAL];
         return;
     }
     typedef struct { int count; snap_display items[SNAP_MAX_DISPLAYS]; } disp_snap;
-    disp_snap ds;
-    ds.count = snap_displays_query(ds.items);
-    if (ds.count < 2) {
+    disp_snap probe;
+    if (snap_displays_query(probe.items) < 2) {
         [self showToastMsg:wada_tr("Need at least two displays to move window.")];
         return;
     }
-
-    dispatch_async(_axQueue, ^{
-        snap_rect curFrame;
-        uint32_t did = 0;
-        snap_window_ref *ref = snap_window_resolve_focused(&curFrame, &did);
-        if (!ref) return;
-        snap_point center = {curFrame.x + curFrame.w * 0.5, curFrame.y + curFrame.h * 0.5};
-        const snap_display *curDisp = snap_display_at_point(ds.items, ds.count, center);
+    [self applyToFocusedWindow:^BOOL(const snap_display *items, int count, const snap_display *cur,
+                                     const snap_rect *cur_frame, snap_rect *target) {
+        if (count < 2) return NO;
         int curIdx = 0;
-        if (curDisp) {
-            for (int i = 0; i < ds.count; i++) {
-                if (ds.items[i].id == curDisp->id) { curIdx = i; break; }
-            }
+        for (int i = 0; cur && i < count; i++) {
+            if (items[i].id == cur->id) { curIdx = i; break; }
         }
-        const snap_display *nextDisp = &ds.items[(curIdx + 1) % ds.count];
-        snap_rect norm = curDisp ? snap_rect_normalize(curFrame, curDisp->visible_frame)
-                                 : (snap_rect){0.05, 0.05, 0.8, 0.8};
-        snap_rect target = snap_rect_denormalize_clamped(norm, nextDisp->visible_frame);
-        snap_rect settled;
-        snap_apply_result res = snap_window_apply_frame(ref, target, &settled);
-        if (res == SNAP_APPLY_OK || res == SNAP_APPLY_CLAMPED) {
-            [self recordUndoOnAxQueue:ref originalFrame:curFrame];
-        }
-        snap_window_release(ref);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self rebuildMenu];
-            if (res == SNAP_APPLY_OK) {
-                [self showToastMsg:wada_tr("Moved window to next display.")];
-            } else if (res == SNAP_APPLY_CLAMPED) {
-                [self showToastMsg:wada_tr("Window could only be partly arranged (clamped by app).")];
-            } else if (res == SNAP_APPLY_FAILED) {
-                [self showToastMsg:wada_tr("Window arrangement failed and could not be fully restored.")];
-            }
-        });
-    });
+        const snap_display *next = &items[(curIdx + 1) % count];
+        snap_rect norm = cur ? snap_rect_normalize(*cur_frame, cur->visible_frame)
+                             : (snap_rect){0.05, 0.05, 0.8, 0.8};
+        *target = snap_rect_denormalize_clamped(norm, next->visible_frame);
+        return YES;
+    } successToast:"Moved window to next display."];
 }
 
 - (void)undoLastSnap {
@@ -487,13 +463,6 @@ static void snap_system_lang(char *out, size_t cap) {
     });
 }
 
-- (void)menuSnapFocusedFill:(id)sender { (void)sender; snap_zone z = {"z1", 0, 0, 12, 12}; [self snapFocusedWithZone:z]; }
-- (void)menuSnapFocusedLeft:(id)sender { (void)sender; snap_zone z = {"z1", 0, 0, 6, 12}; [self snapFocusedWithZone:z]; }
-- (void)menuSnapFocusedRight:(id)sender { (void)sender; snap_zone z = {"z2", 6, 0, 6, 12}; [self snapFocusedWithZone:z]; }
-- (void)menuSnapFocusedTop:(id)sender { (void)sender; snap_zone z = {"z1", 0, 0, 12, 6}; [self snapFocusedWithZone:z]; }
-- (void)menuSnapFocusedBottom:(id)sender { (void)sender; snap_zone z = {"z2", 0, 6, 12, 6}; [self snapFocusedWithZone:z]; }
-- (void)menuSnapFocusedCenter:(id)sender { (void)sender; snap_zone z = {"z1", 2, 1, 8, 10}; [self snapFocusedWithZone:z]; }
-- (void)menuMoveNextDisplay:(id)sender { (void)sender; [self moveFocusedToNextDisplay]; }
 - (void)menuUndoLastSnap:(id)sender { (void)sender; [self undoLastSnap]; }
 
 /* ---- Global Hotkeys ---- */
@@ -519,15 +488,22 @@ static void agent_hotkey_cb(snap_hotkey_action action, void *user) {
 
 - (void)handleHotkeyAction:(snap_hotkey_action)action {
     if (_snapshot.prefs.paused || !_snapshot.prefs.hotkeys_enabled) return;
+    static const snap_zone k_zone_for_action[] = {
+        [SNAP_HOTKEY_FILL] = {"z1", 0, 0, 12, 12},
+        [SNAP_HOTKEY_LEFT] = {"z1", 0, 0, 6, 12},
+        [SNAP_HOTKEY_RIGHT] = {"z2", 6, 0, 6, 12},
+        [SNAP_HOTKEY_TOP] = {"z1", 0, 0, 12, 6},
+        [SNAP_HOTKEY_BOTTOM] = {"z2", 0, 6, 12, 6},
+        [SNAP_HOTKEY_CENTER] = {"z1", 2, 1, 8, 10},
+    };
+    if (action >= SNAP_HOTKEY_FILL && action <= SNAP_HOTKEY_CENTER) {
+        [self snapFocusedWithZone:k_zone_for_action[action]];
+        return;
+    }
     switch (action) {
-        case SNAP_HOTKEY_FILL:         [self menuSnapFocusedFill:nil]; break;
-        case SNAP_HOTKEY_LEFT:         [self menuSnapFocusedLeft:nil]; break;
-        case SNAP_HOTKEY_RIGHT:        [self menuSnapFocusedRight:nil]; break;
-        case SNAP_HOTKEY_TOP:          [self menuSnapFocusedTop:nil]; break;
-        case SNAP_HOTKEY_BOTTOM:       [self menuSnapFocusedBottom:nil]; break;
-        case SNAP_HOTKEY_CENTER:       [self menuSnapFocusedCenter:nil]; break;
         case SNAP_HOTKEY_NEXT_DISPLAY: [self moveFocusedToNextDisplay]; break;
         case SNAP_HOTKEY_UNDO:         [self undoLastSnap]; break;
+        default: break;
     }
 }
 
@@ -564,12 +540,19 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
     }];
 }
 
-- (void)cancelActiveDrag {
+/* Invalidates every in-flight drag result: a bump makes stale AX replies
+ * no-ops. Returns the new token. */
+- (uint64_t)resetDragPending:(BOOL)armed {
     _dragToken++;
-    _pendingArm = NO;
+    _pendingArm = armed;
     _pendingDragValid = NO;
     _axSampleInFlight = NO;
     _lastAxSampleMs = 0;
+    return _dragToken;
+}
+
+- (void)cancelActiveDrag {
+    [self resetDragPending:NO];
     snap_drag_cancel(&_drag);
     [self ensureTickTimer:NO];
     if (!_trayPreviewVisible) {
@@ -681,11 +664,7 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
         if (_displayCount <= 0) {
             _displayCount = snap_displays_query(_displays);
         }
-        uint64_t token = ++_dragToken;
-        _pendingArm = YES;
-        _pendingDragValid = NO;
-        _axSampleInFlight = NO;
-        _lastAxSampleMs = 0;
+        uint64_t token = [self resetDragPending:YES];
 
         /* Resolve candidate window asynchronously on serial AX worker */
         dispatch_async(_axQueue, ^{
@@ -732,11 +711,7 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
             }
         }
     } else if (kind == SNAP_INPUT_MOUSE_UP) {
-        _dragToken++;
-        _pendingArm = NO;
-        _pendingDragValid = NO;
-        _axSampleInFlight = NO;
-        _lastAxSampleMs = 0;
+        [self resetDragPending:NO];
         snap_rect preDragFrame = _drag.initial_window_frame;
         snap_drag_intent intent;
         snap_drag_mouse_up(&_drag, ts, pt, _displays, _displayCount, &_snapshot.layouts, &_snapshot.tray, &intent);
@@ -810,11 +785,6 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
     [_settings reloadFromAgent];
 }
 
-- (void)requestAccessibilityPrompt {
-    snap_ax_is_trusted(true);
-    [self recheckPermissions];
-}
-
 - (void)openAccessibilitySettings {
     snap_ax_open_system_settings();
 }
@@ -831,18 +801,8 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
 
 /* ---- Layouts & Tray ---- */
 
-- (void)flushPendingTraySave {
-    [_traySaveTimer invalidate];
-    _traySaveTimer = nil;
-    if (_traySaveDirty && _storage) {
-        _traySaveDirty = NO;
-        snap_storage_save_tray(_storage, &_snapshot.tray, NULL);
-    }
-}
-
 - (BOOL)saveCustomLayout:(const snap_layout *)layout errorOut:(wada_err *)err {
     if (!layout) return NO;
-    [self flushPendingTraySave];
     snap_layout_set next = _snapshot.layouts;
     if (snap_layout_set_upsert(&next, layout, err) != WADA_OK) return NO;
     if (_storage && snap_storage_save_layout(_storage, layout, err) != WADA_OK) return NO;
@@ -853,7 +813,6 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
 }
 
 - (BOOL)duplicateLayout:(const char *)srcId newName:(const char *)newName errorOut:(wada_err *)err {
-    [self flushPendingTraySave];
     char newId[SNAP_MAX_ID_BYTES];
     char rawId[32];
     wada_id_make(rawId, sizeof rawId);
@@ -892,7 +851,6 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
 }
 
 - (BOOL)deleteLayout:(const char *)layoutId errorOut:(wada_err *)err {
-    [self flushPendingTraySave];
     snap_layout_set nextL = _snapshot.layouts;
     snap_tray_config nextT = _snapshot.tray;
     if (snap_layout_set_delete(&nextL, &nextT, layoutId, err) != WADA_OK) return NO;
@@ -906,32 +864,12 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
 
 - (BOOL)saveTrayConfig:(const snap_tray_config *)tray errorOut:(wada_err *)err {
     if (!tray) return NO;
-    [_traySaveTimer invalidate];
-    _traySaveTimer = nil;
-    _traySaveDirty = NO;
     if (snap_tray_config_validate(tray, &_snapshot.layouts, err) != WADA_OK) return NO;
     if (_storage && snap_storage_save_tray(_storage, tray, err) != WADA_OK) return NO;
     _snapshot.tray = *tray;
     if (_trayPreviewVisible) [self updateTrayPreview];
     [_settings reloadFromAgent];
     return YES;
-}
-
-- (void)updateTrayConfigDraft:(const snap_tray_config *)tray {
-    if (!tray) return;
-    if (snap_tray_config_validate(tray, &_snapshot.layouts, NULL) != WADA_OK) return;
-    _snapshot.tray = *tray;
-    if (_trayPreviewVisible) [self updateTrayPreview];
-
-    _traySaveDirty = YES;
-    [_traySaveTimer invalidate];
-    __weak typeof(self) weakSelf = self;
-    _traySaveTimer = [NSTimer scheduledTimerWithTimeInterval:0.30
-                                                     repeats:NO
-                                                       block:^(NSTimer * _Nonnull t) {
-        (void)t;
-        [weakSelf flushPendingTraySave];
-    }];
 }
 
 - (void)updateTrayPreview {
@@ -958,7 +896,6 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
 
 - (void)exportConfigInteractive {
     if (!_storage) return;
-    [self flushPendingTraySave];
     NSSavePanel *panel = [NSSavePanel savePanel];
     panel.nameFieldStringValue = @"wada-snap-config.json";
     if ([panel runModal] == NSModalResponseOK && panel.URL.path.length) {
@@ -974,7 +911,6 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
 
 - (void)importConfigInteractive {
     if (!_storage) return;
-    [self flushPendingTraySave];
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.canChooseFiles = YES;
     panel.canChooseDirectories = NO;
@@ -1014,7 +950,6 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
 }
 
 - (void)settingsDidClose {
-    [self flushPendingTraySave];
     if (_trayPreviewVisible) {
         _trayPreviewVisible = NO;
         if (_drag.phase == SNAP_DRAG_IDLE) [_overlay hideAll];
