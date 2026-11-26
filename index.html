@@ -1,0 +1,2637 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wada Snap — Native macOS Window Snapping</title>
+  <meta name="description" content="A lightweight, native macOS menu-bar window snapping utility built in C99, AppKit, CUI 1.4.0, and SQLite." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    /* =========================================================================
+       AUTHENTIC WADA SNAP TOKENS (from snap_overlay.m & snap_settings_canvas.m)
+    ========================================================================= */
+    :root {
+      /* Light Mode — exact cool-slate canvas from snap_settings_canvas.m */
+      --bg: #f4f6fa;
+      --bg-elevated: #ffffff;
+      --bg-subtle: #edf0f6;
+      --bg-canvas: #ffffff;
+      --grid-cell: #e9edf4;
+      --grid-guide: #d7dfec;
+
+      --ink: #0f1523;
+      --ink-secondary: #475569;
+      --ink-muted: #64748b;
+      --ink-faint: #94a3b8;
+
+      /* Exact Wada Snap Luminous Blue (snap_overlay.m & AppIcon.icns) */
+      --blue: #1d68ec;
+      --blue-bright: #2675f5;
+      --blue-glow: rgba(37, 117, 245, 0.22);
+      --blue-tint: rgba(37, 117, 245, 0.12);
+      --blue-border: rgba(29, 104, 236, 0.85);
+
+      /* Semantic accents from snap_settings_canvas.m */
+      --green: #16a34a;
+      --green-soft: rgba(34, 197, 94, 0.16);
+      --red: #ef4444;
+      --red-hot: #dc2626;
+
+      --border: #d6dce6;
+      --border-strong: #bcc6d6;
+      --glass: rgba(255, 255, 255, 0.76);
+      --glass-border: rgba(255, 255, 255, 0.85);
+      --shadow-soft: 0 18px 50px -24px rgba(15, 21, 35, 0.16), 0 1px 3px rgba(15, 21, 35, 0.06);
+      --shadow-float: 0 26px 64px -20px rgba(15, 21, 35, 0.24);
+
+      /* Obsidian AppIcon surface (always dark for contrast moments) */
+      --obsidian: #111623;
+      --obsidian-2: #1a2235;
+
+      /* Motion */
+      --ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
+      --ease-quart: cubic-bezier(0.25, 1, 0.5, 1);
+
+      /* Type */
+      --font-display: "Space Grotesk", -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+      --max-w: 1320px;
+    }
+
+    html[data-theme="dark"] {
+      /* Dark Mode — exact obsidian-slate canvas from snap_settings_canvas.m */
+      --bg: #111318;
+      --bg-elevated: #16181e;
+      --bg-subtle: #1d212a;
+      --bg-canvas: #111318;
+      --grid-cell: #1b1e25;
+      --grid-guide: #262b36;
+
+      --ink: #f1f5f9;
+      --ink-secondary: #cbd5e1;
+      --ink-muted: #94a3b8;
+      --ink-faint: #64748b;
+
+      --blue: #4898ff;
+      --blue-bright: #60aeff;
+      --blue-glow: rgba(72, 152, 255, 0.26);
+      --blue-tint: rgba(72, 152, 255, 0.18);
+      --blue-border: rgba(96, 174, 255, 0.9);
+
+      --border: #2a2f3b;
+      --border-strong: #3b4252;
+      --glass: rgba(24, 28, 38, 0.78);
+      --glass-border: rgba(255, 255, 255, 0.12);
+      --shadow-soft: 0 24px 60px -24px rgba(0, 0, 0, 0.55);
+      --shadow-float: 0 32px 72px -18px rgba(0, 0, 0, 0.7);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-display);
+      font-size: 16px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      transition: background-color 0.35s var(--ease-expo), color 0.35s var(--ease-expo);
+    }
+
+    body {
+      min-height: 100vh;
+      overflow-x: hidden;
+      background-color: var(--bg);
+      /* Subtle 12-column architectural dot/hairline blueprint */
+      background-image:
+        radial-gradient(circle at 1px 1px, var(--border) 1px, transparent 0);
+      background-size: 36px 36px;
+    }
+
+    ::selection {
+      background: var(--blue);
+      color: #ffffff;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    button { font-family: inherit; cursor: pointer; border: none; background: none; color: inherit; }
+
+    :focus-visible {
+      outline: 2px solid var(--blue);
+      outline-offset: 3px;
+      border-radius: 6px;
+    }
+
+    /* =========================================================================
+       FLOATING MACOS-STYLE NAVIGATION BAR
+    ========================================================================= */
+    .nav-wrap {
+      position: sticky;
+      top: 14px;
+      z-index: 100;
+      padding: 0 24px;
+      pointer-events: none;
+    }
+    .nav-bar {
+      pointer-events: auto;
+      max-width: var(--max-w);
+      margin: 0 auto;
+      height: 58px;
+      padding: 0 12px 0 14px;
+      border-radius: 16px;
+      background: var(--glass);
+      backdrop-filter: blur(22px) saturate(1.5);
+      -webkit-backdrop-filter: blur(22px) saturate(1.5);
+      border: 1px solid var(--border);
+      box-shadow: 0 10px 32px -16px rgba(15, 21, 35, 0.16);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      transition: background-color 0.3s var(--ease-expo), border-color 0.3s var(--ease-expo);
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 17px;
+      letter-spacing: -0.03em;
+    }
+
+    /* Exact Wada Snap AppIcon SVG */
+    .app-icon-svg {
+      width: 32px;
+      height: 32px;
+      flex-shrink: 0;
+      filter: drop-shadow(0 2px 5px rgba(15, 21, 35, 0.22));
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .nav-links a {
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      padding: 7px 12px;
+      border-radius: 9px;
+      transition: color 0.2s var(--ease-quart), background-color 0.2s var(--ease-quart);
+    }
+    .nav-links a:hover {
+      color: var(--ink);
+      background: var(--bg-subtle);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .theme-toggle {
+      height: 34px;
+      padding: 0 11px;
+      border-radius: 9px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      transition: all 0.22s var(--ease-quart);
+    }
+    .theme-toggle:hover {
+      border-color: var(--border-strong);
+      color: var(--ink);
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      white-space: nowrap;
+      transition: transform 0.28s var(--ease-expo), background-color 0.2s var(--ease-quart), box-shadow 0.28s var(--ease-expo), border-color 0.2s var(--ease-quart);
+    }
+    .btn--sm { height: 34px; padding: 0 14px; border-radius: 9px; font-size: 13px; }
+    .btn--lg { height: 48px; padding: 0 22px; border-radius: 12px; font-size: 15px; }
+
+    .btn--primary {
+      background: linear-gradient(180deg, #3385ff 0%, #1d68ec 100%);
+      color: #ffffff;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3), 0 6px 20px -6px rgba(29, 104, 236, 0.55);
+    }
+    .btn--primary:hover {
+      transform: translateY(-1px);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 12px 28px -6px rgba(29, 104, 236, 0.65);
+    }
+    .btn--secondary {
+      background: var(--bg-elevated);
+      color: var(--ink);
+      border: 1px solid var(--border-strong);
+    }
+    .btn--secondary:hover {
+      transform: translateY(-1px);
+      border-color: var(--blue);
+    }
+    .btn .arr { transition: transform 0.28s var(--ease-expo); }
+    .btn:hover .arr { transform: translateX(3px); }
+
+    /* =========================================================================
+       HERO: ASYMMETRIC SPLIT WORKSPACE (LIVE INTERACTIVE STAGE ABOVE THE FOLD)
+    ========================================================================= */
+    .container {
+      max-width: var(--max-w);
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    .hero {
+      padding: 56px 0 88px;
+      display: grid;
+      grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.18fr);
+      gap: 44px;
+      align-items: center;
+    }
+
+    .hero-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 5px 12px 5px 8px;
+      border-radius: 999px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      margin-bottom: 24px;
+    }
+    .kicker-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--blue);
+      box-shadow: 0 0 0 3px var(--blue-tint);
+    }
+
+    .hero-title {
+      font-size: clamp(46px, 5.4vw, 76px);
+      font-weight: 700;
+      line-height: 0.97;
+      letter-spacing: -0.055em;
+      color: var(--ink);
+      text-wrap: balance;
+    }
+    .hero-title .accent-word {
+      color: var(--blue);
+    }
+
+    .hero-desc {
+      margin-top: 22px;
+      font-size: 17.5px;
+      line-height: 1.6;
+      color: var(--ink-muted);
+      max-width: 44ch;
+    }
+
+    .hero-cta-row {
+      margin-top: 30px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    /* Live Spec Telemetry Strip */
+    .hero-specs {
+      margin-top: 36px;
+      padding-top: 22px;
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .spec-item strong {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink);
+      letter-spacing: -0.02em;
+    }
+    .spec-item span {
+      display: block;
+      font-size: 12px;
+      color: var(--ink-muted);
+      margin-top: 2px;
+    }
+
+    /* =========================================================================
+       HERO RIGHT: REAL WADA SNAP INTERACTIVE DESKTOP STAGE
+    ========================================================================= */
+    .stage-card {
+      border-radius: 22px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-float);
+      overflow: hidden;
+    }
+    .stage-topbar {
+      height: 40px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-elevated);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+    .tl-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .tl { width: 10px; height: 10px; border-radius: 50%; }
+    .tl--r { background: #ff5f57; }
+    .tl--y { background: #febc2e; }
+    .tl--g { background: #28c840; }
+
+    .stage-pill {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 3px 9px;
+      border-radius: 6px;
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+      border: 1px solid var(--border);
+      transition: all 0.2s var(--ease-quart);
+    }
+    .stage-pill:hover {
+      border-color: var(--blue);
+      color: var(--blue);
+    }
+
+    /* Simulated macOS Desktop matching Wada Snap's authentic slate-blue aesthetic */
+    .mac-desktop {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 10.6;
+      min-height: 410px;
+      background:
+        radial-gradient(90% 80% at 14% 16%, rgba(56, 130, 246, 0.24) 0%, transparent 56%),
+        radial-gradient(80% 75% at 88% 82%, rgba(99, 102, 241, 0.16) 0%, transparent 56%),
+        linear-gradient(150deg, #dde6f5 0%, #e7edf7 48%, #d6e0f0 100%);
+      overflow: hidden;
+      user-select: none;
+    }
+    html[data-theme="dark"] .mac-desktop {
+      background:
+        radial-gradient(85% 75% at 16% 18%, rgba(38, 117, 245, 0.28) 0%, transparent 55%),
+        radial-gradient(80% 70% at 85% 85%, rgba(56, 189, 248, 0.14) 0%, transparent 55%),
+        linear-gradient(150deg, #0d121d 0%, #141c2c 52%, #0c1018 100%);
+    }
+
+    /* 64pt Top Trigger Zone Indicator */
+    .trigger-zone-band {
+      position: absolute;
+      top: 26px;
+      left: 0;
+      right: 0;
+      height: 54px;
+      border-bottom: 1px dashed rgba(29, 104, 236, 0.28);
+      background: linear-gradient(180deg, rgba(29, 104, 236, 0.08), transparent);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.25s var(--ease-quart);
+      display: flex;
+      align-items: flex-end;
+      justify-content: flex-end;
+      padding: 4px 12px;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      color: var(--blue);
+      z-index: 8;
+    }
+    .mac-desktop.is-dragging-mode .trigger-zone-band {
+      opacity: 1;
+    }
+
+    /* macOS Menu Bar */
+    .mac-menubar {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 26px;
+      padding: 0 12px;
+      background: rgba(255, 255, 255, 0.68);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid rgba(15, 21, 35, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      color: #0f1523;
+      z-index: 30;
+    }
+    html[data-theme="dark"] .mac-menubar {
+      background: rgba(17, 19, 24, 0.78);
+      border-bottom-color: rgba(255, 255, 255, 0.08);
+      color: #f1f5f9;
+    }
+    .mb-side { display: flex; align-items: center; gap: 11px; }
+    .mb-dim { font-weight: 500; opacity: 0.65; }
+
+    /* EXACT WADA SNAP FROSTED TRAY (from snap_overlay.m: zones drawn straight on the glass!) */
+    .wada-tray {
+      position: absolute;
+      top: 34px;
+      left: 50%;
+      transform: translate(-50%, -22px) scale(0.96);
+      opacity: 0;
+      pointer-events: none;
+      z-index: 40;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.72);
+      backdrop-filter: blur(24px) saturate(1.5);
+      -webkit-backdrop-filter: blur(24px) saturate(1.5);
+      border: 1px solid rgba(0, 0, 0, 0.10);
+      box-shadow: 0 16px 38px -10px rgba(15, 21, 35, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.7);
+      transition: transform 0.4s var(--ease-expo), opacity 0.26s var(--ease-quart);
+    }
+    html[data-theme="dark"] .wada-tray {
+      background: rgba(28, 33, 44, 0.76);
+      border-color: rgba(255, 255, 255, 0.16);
+      box-shadow: 0 20px 44px -10px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+    .wada-tray.is-visible {
+      transform: translate(-50%, 0) scale(1);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* No outer box around each layout — drawn straight on the glass! */
+    .tray-group {
+      display: grid;
+      gap: 3px;
+      width: 78px;
+      height: 48px;
+    }
+    .tray-group--halves { grid-template-columns: 1fr 1fr; }
+    .tray-group--thirds { grid-template-columns: 1fr 1fr 1fr; }
+    .tray-group--mainside { grid-template-columns: 1.65fr 1fr; grid-template-rows: 1fr 1fr; }
+    .tray-group--quarters { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+
+    /* Exact snap_overlay.m tile colors */
+    .tray-tile {
+      border-radius: 5px;
+      background: rgba(0, 0, 0, 0.07);
+      border: 1px solid rgba(0, 0, 0, 0.16);
+      cursor: pointer;
+      transition: background-color 0.18s var(--ease-quart), border-color 0.18s var(--ease-quart), transform 0.22s var(--ease-expo);
+    }
+    html[data-theme="dark"] .tray-tile {
+      background: rgba(255, 255, 255, 0.10);
+      border-color: rgba(255, 255, 255, 0.22);
+    }
+    .tray-tile:hover,
+    .tray-tile.is-hot {
+      background: rgba(26, 120, 250, 0.92);
+      border-color: rgba(255, 255, 255, 0.65);
+      transform: scale(1.04);
+      box-shadow: 0 4px 12px rgba(26, 120, 250, 0.42);
+    }
+    html[data-theme="dark"] .tray-tile:hover,
+    html[data-theme="dark"] .tray-tile.is-hot {
+      background: rgba(66, 153, 255, 0.94);
+    }
+    .tray-tile--tall { grid-row: 1 / span 2; }
+
+    /* Exact SnapDestinationView from snap_overlay.m */
+    .dest-preview {
+      position: absolute;
+      border-radius: 14px;
+      background: rgba(31, 117, 250, 0.14);
+      border: 2px solid rgba(26, 112, 245, 0.88);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.45);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      pointer-events: none;
+      opacity: 0;
+      z-index: 16;
+      transition: left 0.34s var(--ease-expo), top 0.34s var(--ease-expo), width 0.34s var(--ease-expo), height 0.34s var(--ease-expo), opacity 0.2s var(--ease-quart);
+    }
+    html[data-theme="dark"] .dest-preview {
+      background: rgba(61, 148, 255, 0.18);
+      border-color: rgba(107, 184, 255, 0.92);
+      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+    }
+    .dest-preview.is-visible { opacity: 1; }
+
+    /* Simulated macOS Windows */
+    .sim-win {
+      position: absolute;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.95);
+      border: 1px solid rgba(15, 21, 35, 0.14);
+      box-shadow: 0 18px 42px -16px rgba(15, 21, 35, 0.24);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      z-index: 20;
+    }
+    html[data-theme="dark"] .sim-win:not(.sim-win--term) {
+      background: #1b202b;
+      border-color: rgba(255, 255, 255, 0.12);
+      color: #f1f5f9;
+    }
+    .sim-win--term {
+      background: #121621;
+      border-color: rgba(255, 255, 255, 0.14);
+      color: #e2e8f0;
+    }
+    .sim-win.is-anim {
+      transition: left 0.48s var(--ease-expo), top 0.48s var(--ease-expo), width 0.48s var(--ease-expo), height 0.48s var(--ease-expo), box-shadow 0.25s var(--ease-quart);
+    }
+    .sim-win.is-dragging {
+      z-index: 35;
+      box-shadow: 0 28px 60px -12px rgba(15, 21, 35, 0.36);
+      transition: none;
+    }
+
+    .sim-win-bar {
+      height: 32px;
+      padding: 0 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(15, 21, 35, 0.08);
+      background: rgba(244, 246, 250, 0.94);
+      flex-shrink: 0;
+    }
+    html[data-theme="dark"] .sim-win:not(.sim-win--term) .sim-win-bar {
+      background: #222836;
+      border-bottom-color: rgba(255, 255, 255, 0.08);
+    }
+    .sim-win--term .sim-win-bar {
+      background: #1a2030;
+      border-bottom-color: rgba(255, 255, 255, 0.08);
+      cursor: grab;
+    }
+    .sim-win--term .sim-win-bar:active { cursor: grabbing; }
+    .sim-win-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: #64748b;
+    }
+    .sim-win--term .sim-win-title { color: #94a3b8; }
+
+    .drag-badge {
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: rgba(72, 152, 255, 0.22);
+      color: #82b8ff;
+    }
+    .sim-win-body {
+      padding: 13px 15px;
+      flex: 1;
+      overflow: hidden;
+      font-size: 11.5px;
+      line-height: 1.65;
+    }
+    .mono-code {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      line-height: 1.7;
+    }
+
+    /* Stage Bottom Status Bar */
+    .stage-hud {
+      position: absolute;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 42;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(15, 21, 35, 0.84);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #f8fafc;
+      font-size: 11.5px;
+      font-weight: 500;
+      white-space: nowrap;
+      max-width: calc(100% - 24px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .hud-tag {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      color: #60aeff;
+    }
+
+    /* =========================================================================
+       SECTION 2: THE UNIFIED "SNAP STUDIO" (TABBED INTERACTIVE SHOWCASE)
+    ========================================================================= */
+    .section {
+      padding: 96px 0;
+      border-top: 1px solid var(--border);
+    }
+
+    .section-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 32px;
+      flex-wrap: wrap;
+      margin-bottom: 36px;
+    }
+    .eyebrow {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--blue);
+      margin-bottom: 10px;
+    }
+    .section-title {
+      font-size: clamp(32px, 4.2vw, 54px);
+      font-weight: 700;
+      line-height: 1.02;
+      letter-spacing: -0.048em;
+      color: var(--ink);
+      max-width: 18ch;
+    }
+    .section-title .muted {
+      color: var(--ink-muted);
+    }
+
+    /* macOS Segmented Tab Bar */
+    .studio-tabs {
+      display: inline-flex;
+      padding: 4px;
+      border-radius: 12px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      gap: 4px;
+    }
+    .studio-tab {
+      height: 36px;
+      padding: 0 16px;
+      border-radius: 9px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      transition: all 0.24s var(--ease-expo);
+    }
+    .studio-tab:hover {
+      color: var(--ink);
+    }
+    .studio-tab.is-active {
+      background: var(--bg-elevated);
+      color: var(--ink);
+      box-shadow: 0 2px 8px rgba(15, 21, 35, 0.1);
+    }
+
+    .studio-shell {
+      border-radius: 22px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      box-shadow: var(--shadow-soft);
+      overflow: hidden;
+    }
+
+    .studio-panel {
+      display: none;
+    }
+    .studio-panel.is-active {
+      display: block;
+    }
+
+    /* --- PANEL 1: REAL ONE-WINDOW SETTINGS & 12x12 CANVAS --- */
+    .wada-settings-ui {
+      display: grid;
+      grid-template-columns: 270px 1fr;
+      min-height: 520px;
+    }
+    .ws-sidebar {
+      background: var(--bg);
+      border-right: 1px solid var(--border);
+      padding: 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .ws-sidebar-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .ws-sidebar-title {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ink-muted);
+    }
+    .ws-plus-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      font-size: 16px;
+      display: grid;
+      place-items: center;
+      color: var(--ink);
+      transition: all 0.2s var(--ease-quart);
+    }
+    .ws-plus-btn:hover {
+      background: var(--blue);
+      border-color: var(--blue);
+      color: #fff;
+    }
+
+    .ws-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex: 1;
+    }
+    .ws-row {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      text-align: left;
+      border: 1px solid transparent;
+      transition: all 0.18s var(--ease-quart);
+    }
+    .ws-row:hover {
+      background: var(--bg-subtle);
+    }
+    .ws-row.is-active {
+      background: var(--blue-tint);
+      border-color: rgba(29, 104, 236, 0.35);
+    }
+
+    /* Real draw_mini_layout thumbnail from snap_settings_canvas.m */
+    .mini-thumb {
+      position: relative;
+      width: 40px;
+      height: 26px;
+      border-radius: 5px;
+      background: #f0f3f8;
+      border: 1px solid #cdd4e0;
+      flex-shrink: 0;
+    }
+    html[data-theme="dark"] .mini-thumb {
+      background: #22252d;
+      border-color: #3c424e;
+    }
+    .mini-thumb-zone {
+      position: absolute;
+      border-radius: 2px;
+      background: rgba(148, 163, 184, 0.38);
+      border: 1px solid rgba(120, 134, 156, 0.55);
+    }
+    .ws-row.is-active .mini-thumb-zone {
+      background: rgba(38, 118, 242, 0.26);
+      border-color: rgba(32, 110, 240, 0.8);
+    }
+
+    .ws-row-name {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink);
+      display: block;
+    }
+    .ws-row-meta {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--ink-muted);
+    }
+    .ws-sidebar-note {
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--ink-muted);
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+
+    .ws-editor {
+      padding: 22px 26px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      background: var(--bg-elevated);
+    }
+    .ws-editor-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .ws-editor-name {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+    }
+    .ws-badge {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--bg-subtle);
+      color: var(--ink-muted);
+      border: 1px solid var(--border);
+      margin-left: 8px;
+    }
+    .ws-btn-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .ws-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 32px;
+      padding: 0 13px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--ink);
+      transition: all 0.2s var(--ease-quart);
+    }
+    .ws-btn:hover { border-color: var(--blue); color: var(--blue); }
+    .ws-btn--blue {
+      background: var(--blue);
+      border-color: var(--blue);
+      color: #fff;
+    }
+    .ws-btn--blue:hover {
+      background: var(--blue-bright);
+      color: #fff;
+    }
+
+    /* Exact snap_paint_grid_canvas outer frame & 16:10 inner display */
+    .canvas-outer {
+      flex: 1;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 20px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .canvas-screen {
+      position: relative;
+      width: 100%;
+      max-width: 620px;
+      aspect-ratio: 16 / 10;
+      border-radius: 8px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      background-image:
+        linear-gradient(to right, var(--grid-cell) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--grid-cell) 1px, transparent 1px);
+      background-size: calc(100% / 12) calc(100% / 12);
+    }
+    .c-guide {
+      position: absolute;
+      pointer-events: none;
+      background: var(--grid-guide);
+    }
+    .c-guide--v33 { left: 33.333%; top: 0; bottom: 0; width: 1px; }
+    .c-guide--v50 { left: 50%; top: 0; bottom: 0; width: 1px; }
+    .c-guide--v66 { left: 66.666%; top: 0; bottom: 0; width: 1px; }
+    .c-guide--h33 { top: 33.333%; left: 0; right: 0; height: 1px; }
+    .c-guide--h50 { top: 50%; left: 0; right: 0; height: 1px; }
+    .c-guide--h66 { top: 66.666%; left: 0; right: 0; height: 1px; }
+
+    /* Exact snap_settings_canvas.m zone tiles */
+    .c-zone {
+      position: absolute;
+      border-radius: 6px;
+      background: rgba(186, 198, 214, 0.26);
+      border: 1px solid rgba(148, 163, 184, 0.78);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: move;
+      transition: background-color 0.16s var(--ease-quart), border-color 0.16s var(--ease-quart);
+    }
+    html[data-theme="dark"] .c-zone {
+      background: rgba(74, 84, 102, 0.32);
+      border-color: rgba(116, 128, 148, 0.72);
+    }
+    .c-zone.is-selected {
+      background: rgba(37, 117, 245, 0.21);
+      border: 2px solid #1d68ec;
+      z-index: 4;
+    }
+    html[data-theme="dark"] .c-zone.is-selected {
+      background: rgba(72, 152, 255, 0.27);
+      border-color: #60aeff;
+    }
+    .c-zone.is-readonly {
+      cursor: default;
+      background: rgba(148, 163, 184, 0.24);
+      border: 1px solid rgba(148, 163, 184, 0.7);
+    }
+    .c-zone-num {
+      font-family: var(--font-mono);
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      pointer-events: none;
+    }
+    .c-zone.is-selected .c-zone-num {
+      color: var(--blue);
+    }
+
+    /* Exact red circular × badge from snap_settings_canvas.m (239, 68, 68) */
+    .c-zone-x {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: rgba(239, 68, 68, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.78);
+      color: #fff;
+      font-size: 12px;
+      line-height: 1;
+      display: grid;
+      place-items: center;
+      opacity: 0;
+      transition: opacity 0.15s var(--ease-quart), background-color 0.15s var(--ease-quart);
+    }
+    .c-zone:hover .c-zone-x,
+    .c-zone.is-selected .c-zone-x { opacity: 1; }
+    .c-zone-x:hover { background: var(--red-hot); }
+
+    .c-zone-grip {
+      position: absolute;
+      right: 4px;
+      bottom: 4px;
+      width: 11px;
+      height: 11px;
+      cursor: nwse-resize;
+      border-right: 2px solid var(--blue);
+      border-bottom: 2px solid var(--blue);
+      border-radius: 0 0 2px 0;
+    }
+
+    .ws-footer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+    .kbd {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      color: var(--ink);
+    }
+
+    /* --- PANEL 2: KEYBOARD SHORTCUTS PLAYGROUND --- */
+    .kbd-studio {
+      display: grid;
+      grid-template-columns: 300px 1fr;
+      min-height: 520px;
+    }
+    .kbd-rail {
+      background: var(--bg);
+      border-right: 1px solid var(--border);
+      padding: 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .chord-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+      transition: all 0.2s var(--ease-expo);
+    }
+    .chord-row:hover {
+      border-color: var(--blue);
+      transform: translateX(2px);
+    }
+    .chord-row.is-active {
+      background: var(--blue);
+      border-color: var(--blue);
+      color: #ffffff;
+    }
+    .chord-row code {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--bg-subtle);
+      color: var(--ink-secondary);
+    }
+    .chord-row.is-active code {
+      background: rgba(255, 255, 255, 0.22);
+      color: #ffffff;
+    }
+
+    .kbd-stage-wrap {
+      position: relative;
+      padding: 24px;
+      background: var(--bg-elevated);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .kbd-desktop {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      min-height: 440px;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .wada-toast {
+      position: absolute;
+      top: 42px;
+      left: 50%;
+      transform: translate(-50%, -10px);
+      opacity: 0;
+      z-index: 40;
+      padding: 7px 14px;
+      border-radius: 12px;
+      background: var(--glass);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border-strong);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 12px 28px -10px rgba(15, 21, 35, 0.24);
+      pointer-events: none;
+      transition: transform 0.32s var(--ease-expo), opacity 0.22s var(--ease-quart);
+    }
+    .wada-toast.is-show {
+      transform: translate(-50%, 0);
+      opacity: 1;
+    }
+
+    /* --- PANEL 3: SYSTEM NATIVE (EN/VI + VOICEOVER ACCESSIBILITY) --- */
+    .native-studio {
+      padding: 28px;
+      display: grid;
+      grid-template-columns: 1fr 1.15fr;
+      gap: 28px;
+      align-items: center;
+      min-height: 520px;
+    }
+    .native-controls-box {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .control-card {
+      padding: 16px 18px;
+      border-radius: 14px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .control-card strong {
+      display: block;
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .control-card span {
+      display: block;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+    .seg-mini {
+      display: inline-flex;
+      padding: 3px;
+      border-radius: 8px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      gap: 2px;
+    }
+    .seg-mini button {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 6px;
+      color: var(--ink-muted);
+      transition: all 0.18s var(--ease-quart);
+    }
+    .seg-mini button.is-active {
+      background: var(--bg-elevated);
+      color: var(--ink);
+      box-shadow: 0 1px 4px rgba(15, 21, 35, 0.1);
+    }
+
+    .a11y-window {
+      border-radius: 16px;
+      background: var(--bg);
+      border: 1px solid var(--border-strong);
+      padding: 22px;
+      position: relative;
+    }
+    .a11y-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      margin-top: 10px;
+      position: relative;
+      transition: border-color 0.2s var(--ease-quart), box-shadow 0.2s var(--ease-quart);
+    }
+    .a11y-window.show-a11y .a11y-row {
+      border-color: var(--blue);
+      box-shadow: 0 0 0 2px var(--blue-tint);
+    }
+    .a11y-tag {
+      display: none;
+      position: absolute;
+      top: -9px;
+      left: 10px;
+      font-family: var(--font-mono);
+      font-size: 9px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--blue);
+      color: #ffffff;
+    }
+    .a11y-window.show-a11y .a11y-tag { display: inline-block; }
+
+    /* =========================================================================
+       SECTION 3: ASYMMETRIC ENGINEERING BENTO (MIXED SPANS + LIVE DIAGRAMS)
+    ========================================================================= */
+    .bento {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .bento-tile {
+      border-radius: 20px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 24px;
+      transition: transform 0.32s var(--ease-expo), border-color 0.25s var(--ease-quart);
+    }
+    .bento-tile:hover {
+      transform: translateY(-3px);
+      border-color: var(--border-strong);
+    }
+    .bento-tile--wide {
+      grid-column: span 2;
+    }
+    .bento-tile--obsidian {
+      background: linear-gradient(155deg, #1b253b 0%, #0f1523 100%);
+      border-color: rgba(255, 255, 255, 0.14);
+      color: #f8fafc;
+    }
+    .bento-tile--obsidian p { color: #94a3b8; }
+    .bento-tile h3 {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      margin-bottom: 8px;
+    }
+    .bento-tile p {
+      font-size: 14.5px;
+      line-height: 1.55;
+      color: var(--ink-muted);
+    }
+
+    /* Micro-diagrams inside Bento */
+    .stack-pills {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .stack-layer {
+      padding: 14px 12px;
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+    }
+    .stack-layer strong {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      color: var(--blue);
+      margin-bottom: 4px;
+    }
+    .stack-layer span {
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .trigger-diagram {
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+    .td-band {
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .td-band--active {
+      background: rgba(38, 117, 245, 0.35);
+      border-bottom: 1px dashed rgba(96, 174, 255, 0.7);
+      color: #bfdbfe;
+    }
+    .td-band--free {
+      padding: 20px 12px;
+      color: #94a3b8;
+    }
+
+    .menu-mockup {
+      border-radius: 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 6px;
+      font-size: 12.5px;
+      font-weight: 500;
+    }
+    .menu-mockup-item {
+      padding: 6px 10px;
+      border-radius: 7px;
+      display: flex;
+      justify-content: space-between;
+      color: var(--ink);
+    }
+    .menu-mockup-item--hl {
+      background: var(--blue);
+      color: #fff;
+    }
+    .menu-mockup-sep {
+      height: 1px;
+      background: var(--border);
+      margin: 4px 6px;
+    }
+
+    .cli-box {
+      padding: 12px 14px;
+      border-radius: 11px;
+      background: #111623;
+      color: #e2e8f0;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.6;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .cli-box .c-blue { color: #60aeff; }
+    .cli-box .c-dim { color: #64748b; }
+
+    /* =========================================================================
+       SECTION 4: DUAL DOWNLOAD + BUILD FROM SOURCE
+    ========================================================================= */
+    .install-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+    .install-card {
+      border-radius: 22px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      padding: 34px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 24px;
+    }
+    .install-card--primary {
+      border-color: rgba(29, 104, 236, 0.45);
+      box-shadow: 0 22px 54px -28px rgba(29, 104, 236, 0.25);
+    }
+    .install-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .install-card h3 {
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.04em;
+    }
+    .pill-tag {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: var(--blue-tint);
+      color: var(--blue);
+      white-space: nowrap;
+    }
+    .copy-code-wrap {
+      position: relative;
+    }
+    .copy-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 4px 9px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.1);
+      color: #cbd5e1;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .copy-btn:hover {
+      background: var(--blue);
+      color: #fff;
+      border-color: var(--blue);
+    }
+
+    /* =========================================================================
+       SECTION 5: 2-COLUMN FAQ & OBSIDIAN CTA BANNER
+    ========================================================================= */
+    .faq-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .faq-card {
+      border-radius: 16px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      padding: 0 22px;
+    }
+    .faq-card summary {
+      list-style: none;
+      padding: 20px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      font-size: 15.5px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      cursor: pointer;
+    }
+    .faq-card summary::-webkit-details-marker { display: none; }
+    .faq-plus {
+      font-size: 20px;
+      color: var(--blue);
+      transition: transform 0.28s var(--ease-expo);
+      flex-shrink: 0;
+    }
+    .faq-card[open] .faq-plus { transform: rotate(45deg); }
+    .faq-body {
+      padding-bottom: 20px;
+      font-size: 14px;
+      line-height: 1.6;
+      color: var(--ink-muted);
+    }
+
+    .cta-banner {
+      margin: 24px 0 88px;
+      border-radius: 26px;
+      background:
+        radial-gradient(55% 110% at 85% 20%, rgba(38, 117, 245, 0.36) 0%, transparent 62%),
+        linear-gradient(150deg, #1a243a 0%, #0f1523 100%);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 64px 48px;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 32px;
+      flex-wrap: wrap;
+    }
+    .cta-banner h2 {
+      font-size: clamp(32px, 4vw, 50px);
+      font-weight: 700;
+      line-height: 1.02;
+      letter-spacing: -0.048em;
+      max-width: 16ch;
+    }
+    .cta-banner p {
+      margin-top: 12px;
+      color: #94a3b8;
+      font-size: 16px;
+      max-width: 46ch;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 0 40px;
+    }
+    .footer-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+    .footer-links {
+      display: flex;
+      gap: 20px;
+    }
+    .footer-links a:hover { color: var(--ink); }
+
+    /* Reveals */
+    .reveal {
+      opacity: 0;
+      transform: translateY(18px);
+      transition: opacity 0.7s var(--ease-expo), transform 0.7s var(--ease-expo);
+    }
+    .reveal.is-in { opacity: 1; transform: translateY(0); }
+
+    /* Responsive */
+    @media (max-width: 1080px) {
+      .hero,
+      .wada-settings-ui,
+      .kbd-studio,
+      .native-studio,
+      .install-grid {
+        grid-template-columns: 1fr;
+      }
+      .bento {
+        grid-template-columns: 1fr 1fr;
+      }
+      .bento-tile--wide { grid-column: span 2; }
+      .ws-sidebar, .kbd-rail {
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      .ws-list { flex-direction: row; flex-wrap: wrap; }
+    }
+    @media (max-width: 720px) {
+      .nav-links { display: none; }
+      .bento, .faq-grid, .stack-pills {
+        grid-template-columns: 1fr;
+      }
+      .bento-tile--wide { grid-column: span 1; }
+      .cta-banner { padding: 40px 24px; }
+      .hero { padding-top: 32px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+      .reveal { opacity: 1; transform: none; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Floating Glass Navigation -->
+  <div class="nav-wrap">
+    <header class="nav-bar">
+      <a href="#top" class="brand" aria-label="Wada Snap">
+        <!-- Exact Wada Snap AppIcon -->
+        <svg class="app-icon-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="wsSquircle" x1="10" y1="4" x2="54" y2="60" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#273a5e" />
+              <stop offset="55%" stop-color="#172238" />
+              <stop offset="100%" stop-color="#0e1422" />
+            </linearGradient>
+            <linearGradient id="wsBluePane" x1="12" y1="12" x2="32" y2="52" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#4ba2ff" />
+              <stop offset="100%" stop-color="#1d68ec" />
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#wsSquircle)" stroke="rgba(255,255,255,0.22)" stroke-width="1.5" />
+          <rect x="11" y="11" width="21" height="42" rx="6" fill="url(#wsBluePane)" stroke="rgba(255,255,255,0.55)" stroke-width="1.2" />
+          <rect x="36" y="11" width="17" height="19" rx="5.5" fill="rgba(148,163,184,0.26)" stroke="rgba(255,255,255,0.34)" stroke-width="1.2" />
+          <rect x="36" y="34" width="17" height="19" rx="5.5" fill="rgba(148,163,184,0.20)" stroke="rgba(255,255,255,0.28)" stroke-width="1.2" />
+        </svg>
+        <span>Wada Snap</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#studio">Snap Studio</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#install">Install</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+
+      <div class="nav-actions">
+        <button type="button" class="theme-toggle" id="pageThemeBtn" aria-label="Toggle Light or Dark Mode">
+          <span id="themeIcon" aria-hidden="true">☾</span>
+          <span id="themeLabel">Dark</span>
+        </button>
+        <a href="#install" class="btn btn--primary btn--sm">Download</a>
+      </div>
+    </header>
+  </div>
+
+  <main id="top" class="container">
+    <!-- ================================================================
+         1. ASYMMETRIC SPLIT HERO + LIVE DRAG-TO-SNAP DESKTOP
+    ================================================================= -->
+    <section class="hero">
+      <div>
+        <div class="hero-kicker">
+          <span class="kicker-dot" aria-hidden="true"></span>
+          <span>C99 · AppKit · SQLite · arm64</span>
+        </div>
+
+        <h1 class="hero-title">
+          Snap windows <span class="accent-word">at native speed.</span>
+        </h1>
+
+        <p class="hero-desc">
+          A quiet macOS menu-bar utility. Drag a window to the top 64pt edge to summon the frosted layout tray, edit zones on a 12×12 screen canvas, or snap from anywhere with one chord.
+        </p>
+
+        <div class="hero-cta-row">
+          <a href="./dist/Wada-Snap-0.1.0-arm64.dmg" class="btn btn--primary btn--lg" download>
+            Download DMG <span class="arr">→</span>
+          </a>
+          <a href="#studio" class="btn btn--secondary btn--lg">Open Snap Studio</a>
+        </div>
+
+        <div class="hero-specs">
+          <div class="spec-item">
+            <strong>64pt</strong>
+            <span>Top-edge trigger</span>
+          </div>
+          <div class="spec-item">
+            <strong>12 × 12</strong>
+            <span>Screen-shaped grid</span>
+          </div>
+          <div class="spec-item">
+            <strong>0 MB JS</strong>
+            <span>Pure C99 &amp; AppKit</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Interactive macOS Stage -->
+      <div class="stage-card">
+        <div class="stage-topbar">
+          <div class="tl-group" aria-hidden="true">
+            <span class="tl tl--r"></span>
+            <span class="tl tl--y"></span>
+            <span class="tl tl--g"></span>
+            <span style="margin-left: 8px; font-weight: 600;">Interactive Overlay Preview</span>
+          </div>
+          <button type="button" class="stage-pill" id="resetHeroDemo">Reset window</button>
+        </div>
+
+        <div class="mac-desktop" id="heroDesktop">
+          <div class="mac-menubar">
+            <div class="mb-side">
+              <span></span>
+              <span>Terminal</span>
+              <span class="mb-dim">Shell</span>
+              <span class="mb-dim">Window</span>
+            </div>
+            <div class="mb-side">
+              <svg width="14" height="14" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <rect x="4" y="4" width="56" height="56" rx="14" fill="#1d68ec"/>
+                <rect x="12" y="12" width="18" height="40" rx="5" fill="#fff"/>
+                <rect x="34" y="12" width="18" height="18" rx="5" fill="#fff" fill-opacity="0.55"/>
+                <rect x="34" y="34" width="18" height="18" rx="5" fill="#fff" fill-opacity="0.55"/>
+              </svg>
+              <span class="mb-dim">13:50</span>
+            </div>
+          </div>
+
+          <div class="trigger-zone-band">64pt top trigger band</div>
+
+          <!-- Real Wada Snap Frosted Tray (zones straight on glass) -->
+          <div class="wada-tray" id="heroTray" role="region" aria-label="Wada Snap frosted tray">
+            <div class="tray-group tray-group--halves" title="Halves">
+              <button type="button" class="tray-tile" data-zone="left" aria-label="Left Half"></button>
+              <button type="button" class="tray-tile" data-zone="right" aria-label="Right Half"></button>
+            </div>
+            <div class="tray-group tray-group--thirds" title="Thirds">
+              <button type="button" class="tray-tile" data-zone="t1" aria-label="Left Third"></button>
+              <button type="button" class="tray-tile" data-zone="t2" aria-label="Center Third"></button>
+              <button type="button" class="tray-tile" data-zone="t3" aria-label="Right Third"></button>
+            </div>
+            <div class="tray-group tray-group--mainside" title="Main + Side">
+              <button type="button" class="tray-tile tray-tile--tall" data-zone="main" aria-label="Main Left"></button>
+              <button type="button" class="tray-tile" data-zone="st" aria-label="Side Top"></button>
+              <button type="button" class="tray-tile" data-zone="sb" aria-label="Side Bottom"></button>
+            </div>
+            <div class="tray-group tray-group--quarters" title="Quarters">
+              <button type="button" class="tray-tile" data-zone="q1" aria-label="Top Left"></button>
+              <button type="button" class="tray-tile" data-zone="q2" aria-label="Top Right"></button>
+              <button type="button" class="tray-tile" data-zone="q3" aria-label="Bottom Left"></button>
+              <button type="button" class="tray-tile" data-zone="q4" aria-label="Bottom Right"></button>
+            </div>
+          </div>
+
+          <!-- Exact SnapDestinationView -->
+          <div class="dest-preview" id="heroGhost"></div>
+
+          <!-- Background Doc Window -->
+          <div class="sim-win" style="left: 50%; top: 15%; width: 46%; height: 73%; z-index: 12;">
+            <div class="sim-win-bar">
+              <div class="tl-group"><span class="tl tl--r"></span><span class="tl tl--y"></span><span class="tl tl--g"></span></div>
+              <span class="sim-win-title">snap_overlay.m</span>
+              <span style="width: 28px;"></span>
+            </div>
+            <div class="sim-win-body mono-code" style="color: var(--ink-secondary);">
+              <div style="color: var(--ink-faint);">// NSVisualEffectView rounded mask</div>
+              <div><span style="color: var(--blue);">NSColor</span> *tint = lightTheme</div>
+              <div style="padding-left: 10px;">? sRGB(0.12, 0.46, 0.98, 0.14)</div>
+              <div style="padding-left: 10px;">: sRGB(0.24, 0.58, 1.00, 0.18);</div>
+              <div style="margin-top: 8px; color: var(--ink-faint);">// Drag Terminal up into the top</div>
+              <div style="color: var(--ink-faint);">// 64pt edge to summon the tray.</div>
+            </div>
+          </div>
+
+          <!-- Draggable Terminal Window -->
+          <div class="sim-win sim-win--term is-anim" id="heroWin" style="left: 5%; top: 24%; width: 47%; height: 61%;">
+            <div class="sim-win-bar" id="heroWinHandle">
+              <div class="tl-group"><span class="tl tl--r"></span><span class="tl tl--y"></span><span class="tl tl--g"></span></div>
+              <span class="sim-win-title">zsh — wada-pane</span>
+              <span class="drag-badge">Drag ↑</span>
+            </div>
+            <div class="sim-win-body mono-code">
+              <div><span style="color:#4ade80;">➜</span> <span style="color:#60aeff;">wada-pane</span> ./Wada\ Snap --doctor</div>
+              <div style="color:#94a3b8;">[ok] sqlite: wada.db (local-first)</div>
+              <div style="color:#94a3b8;">[ok] layouts: 5 built-in, 1 custom</div>
+              <div style="color:#94a3b8;">[ok] a11y: VoiceOver controls active</div>
+              <div style="margin-top: 6px;"><span style="color:#4ade80;">➜</span> <span style="color:#fbbf24;">--preview-tray</span></div>
+            </div>
+          </div>
+
+          <div class="stage-hud" id="heroHud">
+            <span class="hud-tag">TRY IT</span>
+            <span>Drag the Terminal title bar toward the top edge — or click any tile</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         2. SNAP STUDIO — UNIFIED INTERACTIVE WORKBENCH
+    ================================================================= -->
+    <section class="section reveal" id="studio">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">Interactive Workbench</span>
+          <h2 class="section-title">One window. <span class="muted">Zero clutter.</span></h2>
+        </div>
+
+        <div class="studio-tabs" role="tablist" aria-label="Wada Snap capabilities">
+          <button type="button" class="studio-tab is-active" role="tab" aria-selected="true" data-tab="editor">12×12 Layout Editor</button>
+          <button type="button" class="studio-tab" role="tab" aria-selected="false" data-tab="shortcuts">Keyboard Shortcuts</button>
+          <button type="button" class="studio-tab" role="tab" aria-selected="false" data-tab="native">System &amp; Accessibility</button>
+        </div>
+      </div>
+
+      <div class="studio-shell">
+        <!-- TAB 1: REAL ONE-WINDOW SETTINGS & 12x12 EDITOR -->
+        <div class="studio-panel is-active" id="panel-editor">
+          <div class="wada-settings-ui">
+            <aside class="ws-sidebar">
+              <div class="ws-sidebar-top">
+                <span class="ws-sidebar-title">Tray Layouts</span>
+                <button type="button" class="ws-plus-btn" id="wsNewBtn" title="New layout from template">+</button>
+              </div>
+              <div class="ws-list" id="wsLayoutList"></div>
+              <p class="ws-sidebar-note">
+                Drag a window to the top of the screen, then drop it on a layout. Built-ins stay read-only; duplicate to customize.
+              </p>
+            </aside>
+
+            <div class="ws-editor">
+              <div class="ws-editor-top">
+                <div>
+                  <span class="ws-editor-name" id="wsEditorTitle">Studio Focus</span>
+                  <span class="ws-badge" id="wsEditorBadge">Custom · 12×12</span>
+                </div>
+                <div class="ws-btn-group">
+                  <button type="button" class="ws-btn" id="wsDupBtn">Duplicate</button>
+                  <button type="button" class="ws-btn ws-btn--blue" id="wsAddZoneBtn">Add zone</button>
+                </div>
+              </div>
+
+              <div class="canvas-outer">
+                <div class="canvas-screen" id="wsCanvas">
+                  <div class="c-guide c-guide--v33"></div>
+                  <div class="c-guide c-guide--v50"></div>
+                  <div class="c-guide c-guide--v66"></div>
+                  <div class="c-guide c-guide--h33"></div>
+                  <div class="c-guide c-guide--h50"></div>
+                  <div class="c-guide c-guide--h66"></div>
+                </div>
+              </div>
+
+              <div class="ws-footer-bar">
+                <span>Drag numbered zone to move · lower-right corner to resize · red × to remove</span>
+                <span><span class="kbd">Tab</span> <span class="kbd">↑↓←→</span> <span class="kbd">Shift+Arrows</span> <span class="kbd">Delete</span></span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: KEYBOARD SHORTCUTS -->
+        <div class="studio-panel" id="panel-shortcuts">
+          <div class="kbd-studio">
+            <div class="kbd-rail" aria-label="Global keyboard shortcuts">
+              <span class="ws-sidebar-title" style="margin-bottom: 6px;">Global Chords</span>
+              <button type="button" class="chord-row" data-chord="fill"><span>Fill Window</span><code>⌃⌥↩</code></button>
+              <button type="button" class="chord-row" data-chord="left"><span>Left Half</span><code>⌃⌥←</code></button>
+              <button type="button" class="chord-row" data-chord="right"><span>Right Half</span><code>⌃⌥→</code></button>
+              <button type="button" class="chord-row" data-chord="top"><span>Top Half</span><code>⌃⌥↑</code></button>
+              <button type="button" class="chord-row" data-chord="bottom"><span>Bottom Half</span><code>⌃⌥↓</code></button>
+              <button type="button" class="chord-row" data-chord="center"><span>Center</span><code>⌃⌥C</code></button>
+              <button type="button" class="chord-row" data-chord="next"><span>Next Display</span><code>⌃⌥N</code></button>
+              <button type="button" class="chord-row" data-chord="undo"><span>Undo Last Snap</span><code>⌃⌥Z</code></button>
+            </div>
+
+            <div class="kbd-stage-wrap">
+              <div class="mac-desktop kbd-desktop">
+                <div class="mac-menubar">
+                  <div class="mb-side"><span></span><span>Xcode</span><span class="mb-dim">Editor</span></div>
+                  <div class="mb-side"><span class="mb-dim" id="kbdDisplayName">Display 1 · Built-in Retina</span></div>
+                </div>
+
+                <div class="wada-toast" id="kbdToast">Left Half · ⌃⌥←</div>
+
+                <div class="sim-win is-anim" id="kbdWin" style="left: 16%; top: 16%; width: 68%; height: 68%;">
+                  <div class="sim-win-bar">
+                    <div class="tl-group"><span class="tl tl--r"></span><span class="tl tl--y"></span><span class="tl tl--g"></span></div>
+                    <span class="sim-win-title">snap_layout.c</span>
+                    <span style="width: 28px;"></span>
+                  </div>
+                  <div class="sim-win-body mono-code" style="color: var(--ink-secondary);">
+                    <div style="color: var(--ink-faint);">// Deterministic 12×12 cell-to-frame solver</div>
+                    <div><span style="color: var(--blue);">snap_rect</span> snap_zone_frame(snap_zone z, snap_rect d) {</div>
+                    <div style="padding-left: 14px;">return (snap_rect){</div>
+                    <div style="padding-left: 26px;">.x = d.x + d.w * z.x / 12.0,</div>
+                    <div style="padding-left: 26px;">.y = d.y + d.h * z.y / 12.0,</div>
+                    <div style="padding-left: 26px;">.w = d.w * z.w / 12.0,</div>
+                    <div style="padding-left: 26px;">.h = d.h * z.h / 12.0</div>
+                    <div style="padding-left: 14px;">};</div>
+                    <div>}</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: SYSTEM NATIVE & ACCESSIBILITY -->
+        <div class="studio-panel" id="panel-native">
+          <div class="native-studio">
+            <div class="native-controls-box">
+              <div>
+                <span class="eyebrow">Follows Your Mac</span>
+                <h3 style="font-size: 28px; font-weight: 700; letter-spacing: -0.04em; line-height: 1.08;">
+                  Native appearance, bilingual localization, and full VoiceOver controls.
+                </h3>
+                <p style="margin-top: 10px; font-size: 14.5px; color: var(--ink-muted);">
+                  No redundant theme or language dropdowns inside the app. Wada Snap reads macOS appearance and per-app Language &amp; Region directly, supports IME (<span class="kbd">NSTextInputClient</span>), and publishes every control's role, label, and state to macOS Accessibility.
+                </p>
+              </div>
+
+              <div class="control-card">
+                <div>
+                  <strong>Language &amp; Region</strong>
+                  <span>Per-app macOS localization</span>
+                </div>
+                <div class="seg-mini">
+                  <button type="button" class="is-active" data-nlang="en">English</button>
+                  <button type="button" data-nlang="vi">Tiếng Việt</button>
+                </div>
+              </div>
+
+              <div class="control-card">
+                <div>
+                  <strong>VoiceOver Inspector</strong>
+                  <span>Visualize published AX controls</span>
+                </div>
+                <div class="seg-mini">
+                  <button type="button" class="is-active" data-a11y="off">Off</button>
+                  <button type="button" data-a11y="on">Inspect AX</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="a11y-window" id="a11yWin">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+                <strong id="nlTitle" style="font-size: 15px;">General Settings</strong>
+                <span class="pill-tag" id="nlPill">Follows macOS</span>
+              </div>
+              <div class="a11y-row">
+                <span class="a11y-tag">AXCheckBox · value=1</span>
+                <span id="nlRow1" style="font-size:13.5px; font-weight:600;">Global Keyboard Shortcuts</span>
+                <span class="kbd" id="nlVal1">Enabled</span>
+              </div>
+              <div class="a11y-row">
+                <span class="a11y-tag">AXStaticText · status</span>
+                <span id="nlRow2" style="font-size:13.5px; font-weight:600;">Accessibility Permission</span>
+                <span style="font-size:12px; font-weight:600; color:var(--green);" id="nlVal2">Granted</span>
+              </div>
+              <div class="a11y-row">
+                <span class="a11y-tag">AXButton · press=click</span>
+                <span id="nlRow3" style="font-size:13.5px; font-weight:600;">Export Configuration</span>
+                <span class="kbd">wada-snap-config.json</span>
+              </div>
+              <div class="a11y-row">
+                <span class="a11y-tag">AXButton · press=click</span>
+                <span id="nlRow4" style="font-size:13.5px; font-weight:600;">Import Configuration</span>
+                <span class="kbd">wada.db</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         3. ASYMMETRIC ENGINEERING BENTO
+    ================================================================= -->
+    <section class="section reveal" id="architecture">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">Engineered Native</span>
+          <h2 class="section-title">Small footprint. <span class="muted">Zero compromises.</span></h2>
+        </div>
+      </div>
+
+      <div class="bento">
+        <!-- Wide Architecture Card -->
+        <article class="bento-tile bento-tile--wide">
+          <div>
+            <h3>Pure C99, AppKit, CUI 1.4.0 &amp; SQLite</h3>
+            <p>No Electron, no browser engine, no cloud sync daemon. Every geometry calculation, layout hit-test, and persistence record runs in native compiled C99 and Objective-C.</p>
+          </div>
+          <div class="stack-pills">
+            <div class="stack-layer">
+              <strong>snap_layout.c</strong>
+              <span>12×12 geometry &amp; tray solver</span>
+            </div>
+            <div class="stack-layer">
+              <strong>AppKit / AX</strong>
+              <span>Frosted overlay &amp; window move</span>
+            </div>
+            <div class="stack-layer">
+              <strong>CUI 1.4.0</strong>
+              <span>Immediate-mode settings UI</span>
+            </div>
+            <div class="stack-layer">
+              <strong>wada.db</strong>
+              <span>Local-first SQLite + JSON</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- Obsidian AppIcon-Style Card: 64pt Trigger Discipline -->
+        <article class="bento-tile bento-tile--obsidian">
+          <div>
+            <h3>64pt Trigger Discipline</h3>
+            <p>The tray appears only when a dragged window enters the top 64pt band and dismisses cleanly when you pull down 160pt.</p>
+          </div>
+          <div class="trigger-diagram">
+            <div class="td-band td-band--active">
+              <span>TOP 64pt</span>
+              <span>Tray Active</span>
+            </div>
+            <div class="td-band td-band--free">
+              <span>MIDDLE SCREEN</span>
+              <span>Native Drag</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- 4-Item Menu Bar Mockup -->
+        <article class="bento-tile">
+          <div>
+            <h3>Four-Item Menu Bar</h3>
+            <p>Pausing or quitting removes the global event tap immediately.</p>
+          </div>
+          <div class="menu-mockup" aria-label="Wada Snap menu bar items">
+            <div class="menu-mockup-item"><span>Undo Last Snap</span><span style="opacity:0.55;">⌃⌥Z</span></div>
+            <div class="menu-mockup-item"><span>Pause Snapping</span></div>
+            <div class="menu-mockup-sep"></div>
+            <div class="menu-mockup-item menu-mockup-item--hl"><span>Settings…</span></div>
+            <div class="menu-mockup-item"><span>Quit Wada Snap</span></div>
+          </div>
+        </article>
+
+        <!-- Zero-Permission CLI Preview -->
+        <article class="bento-tile">
+          <div>
+            <h3>Instant CLI Preview</h3>
+            <p>Inspect the frosted tray on a fresh unsigned build with zero permissions required.</p>
+          </div>
+          <div class="cli-box">
+            <div><span class="c-dim">$</span> ./Wada\ Snap <span class="c-blue">--preview-tray</span></div>
+            <div><span class="c-dim">$</span> ./Wada\ Snap <span class="c-blue">--doctor</span></div>
+          </div>
+        </article>
+
+        <!-- Local JSON Transfer -->
+        <article class="bento-tile">
+          <div>
+            <h3>Versioned JSON Transfer</h3>
+            <p>Back up or move custom layouts and tray order between Macs with bounded, versioned JSON.</p>
+          </div>
+          <div class="cli-box">
+            <div><span class="c-dim">~/Library/Application Support/</span></div>
+            <div><span class="c-blue">Wada Snap/wada.db</span></div>
+            <div style="margin-top:4px;"><span class="c-dim">Export →</span> wada-snap-config.json</div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         4. DUAL INSTALL: DIRECT DMG + BUILD FROM SOURCE
+    ================================================================= -->
+    <section class="section reveal" id="install">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">Get Wada Snap</span>
+          <h2 class="section-title">Download the DMG <span class="muted">or build from source.</span></h2>
+        </div>
+      </div>
+
+      <div class="install-grid">
+        <div class="install-card install-card--primary">
+          <div>
+            <div class="install-top">
+              <div>
+                <span class="eyebrow" style="margin-bottom:4px;">Direct Release</span>
+                <h3>Wada Snap 0.1.0</h3>
+              </div>
+              <span class="pill-tag">APPLE SILICON</span>
+            </div>
+            <p style="margin-top:12px; color:var(--ink-muted); font-size:15px;">
+              Requires Apple Silicon (<span class="kbd">arm64</span>) and macOS 14 Sonoma or later. Unsigned local builds may require right-click → <strong>Open</strong> on first launch.
+            </p>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <a href="./dist/Wada-Snap-0.1.0-arm64.dmg" class="btn btn--primary btn--lg" download>
+              Download Wada-Snap-0.1.0-arm64.dmg <span class="arr">→</span>
+            </a>
+            <a href="./dist/Wada-Snap-0.1.0-arm64.zip" class="btn btn--secondary btn--lg" download>
+              Download ZIP Archive
+            </a>
+          </div>
+        </div>
+
+        <div class="install-card">
+          <div>
+            <div class="install-top">
+              <div>
+                <span class="eyebrow" style="margin-bottom:4px;">From Source</span>
+                <h3>CMake + Xcode CLT</h3>
+              </div>
+              <span class="pill-tag">C99 / OBJC</span>
+            </div>
+            <p style="margin-top:12px; color:var(--ink-muted); font-size:15px;">
+              Configure, build, run the automated CTest suites, and launch locally in four commands.
+            </p>
+          </div>
+
+          <div class="copy-code-wrap">
+            <button type="button" class="copy-btn" id="copyBuildBtn">Copy</button>
+            <div class="cli-box" id="buildCode" style="padding: 16px; line-height: 1.75;">
+              <div>cmake -S . -B build/snap-debug \</div>
+              <div>&nbsp;&nbsp;-DWADA_BUILD_SNAP=ON -DWADA_BUILD_TESTS=ON</div>
+              <div>cmake --build build/snap-debug --parallel</div>
+              <div>ctest --test-dir build/snap-debug --output-on-failure</div>
+              <div>open "build/snap-debug/Wada Snap.app"</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         5. TWO-COLUMN FAQ & OBSIDIAN FINAL BANNER
+    ================================================================= -->
+    <section class="section reveal" id="faq">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">Common Questions</span>
+          <h2 class="section-title">Everything clear <span class="muted">before your first snap.</span></h2>
+        </div>
+      </div>
+
+      <div class="faq-grid">
+        <details class="faq-card" open>
+          <summary><span>Which Macs are supported?</span><span class="faq-plus">+</span></summary>
+          <div class="faq-body">Apple Silicon Macs (M1 or later, <span class="kbd">arm64</span>) running macOS 14 Sonoma or newer.</div>
+        </details>
+
+        <details class="faq-card">
+          <summary><span>Why Accessibility &amp; Input Monitoring?</span><span class="faq-plus">+</span></summary>
+          <div class="faq-body">macOS requires Accessibility to inspect and move other apps' windows, and Input Monitoring if passive event taps are restricted. Quitting or pausing removes the event tap immediately.</div>
+        </details>
+
+        <details class="faq-card">
+          <summary><span>Does it get in the way of normal drags?</span><span class="faq-plus">+</span></summary>
+          <div class="faq-body">Never. The frosted tray only triggers within 64pt of the top edge and hides if you pull down 160pt. Text selection, tab dragging, and normal window moves stay native.</div>
+        </details>
+
+        <details class="faq-card">
+          <summary><span>How do I test without granting permissions?</span><span class="faq-plus">+</span></summary>
+          <div class="faq-body">Run the app with <span class="kbd">--preview-tray</span> to see the frosted tray follow your pointer at the top of the screen with zero permissions needed.</div>
+        </details>
+      </div>
+    </section>
+
+    <section class="cta-banner reveal">
+      <div>
+        <span class="eyebrow" style="color: #60aeff;">Wada Labs · macOS Native</span>
+        <h2>Quiet precision for every window on your Mac.</h2>
+        <p>Built in C99, AppKit, and SQLite. Local-first, VoiceOver-accessible, and fast enough to disappear.</p>
+      </div>
+      <div style="display:flex; gap:12px; flex-wrap:wrap;">
+        <a href="./dist/Wada-Snap-0.1.0-arm64.dmg" class="btn btn--primary btn--lg" download>Download DMG <span class="arr">→</span></a>
+        <a href="#top" class="btn btn--secondary btn--lg" style="background:rgba(255,255,255,0.08); color:#fff; border-color:rgba(255,255,255,0.2);">Back to live preview</a>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-row">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <strong style="color:var(--ink);">Wada Snap</strong>
+        <span>· Native C99 &amp; AppKit utility by Wada Labs</span>
+      </div>
+      <div class="footer-links">
+        <a href="#studio">Snap Studio</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#install">Install</a>
+        <a href="#faq">FAQ</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (() => {
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      /* ==============================================================
+         1. PAGE-WIDE LIGHT / DARK MODE (FOLLOWS REAL APP PALETTE)
+      ============================================================== */
+      const root = document.documentElement;
+      const themeBtn = document.getElementById('pageThemeBtn');
+      const themeIcon = document.getElementById('themeIcon');
+      const themeLabel = document.getElementById('themeLabel');
+
+      function setPageTheme(mode) {
+        root.setAttribute('data-theme', mode);
+        themeIcon.textContent = mode === 'dark' ? '☀' : '☾';
+        themeLabel.textContent = mode === 'dark' ? 'Light' : 'Dark';
+      }
+      themeBtn.addEventListener('click', () => {
+        setPageTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+      });
+
+      /* Scroll Reveals */
+      const revealEls = document.querySelectorAll('.reveal');
+      if ('IntersectionObserver' in window && !reducedMotion) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach((e) => {
+            if (e.isIntersecting) {
+              e.target.classList.add('is-in');
+              io.unobserve(e.target);
+            }
+          });
+        }, { threshold: 0.1 });
+        revealEls.forEach((el) => io.observe(el));
+      } else {
+        revealEls.forEach((el) => el.classList.add('is-in'));
+      }
+
+      /* ==============================================================
+         2. HERO INTERACTIVE DRAG-TO-SNAP OVERLAY
+      ============================================================== */
+      const desktop = document.getElementById('heroDesktop');
+      const tray = document.getElementById('heroTray');
+      const ghost = document.getElementById('heroGhost');
+      const win = document.getElementById('heroWin');
+      const handle = document.getElementById('heroWinHandle');
+      const hud = document.getElementById('heroHud');
+      const resetBtn = document.getElementById('resetHeroDemo');
+      const tiles = Array.from(tray.querySelectorAll('.tray-tile'));
+
+      const ZONES = {
+        left:  { l: 2,  t: 9, w: 47, h: 85, label: 'Left Half' },
+        right: { l: 51, t: 9, w: 47, h: 85, label: 'Right Half' },
+        t1:    { l: 2,  t: 9, w: 30.8, h: 85, label: 'Left Third' },
+        t2:    { l: 34.6, t: 9, w: 30.8, h: 85, label: 'Center Third' },
+        t3:    { l: 67.2, t: 9, w: 30.8, h: 85, label: 'Right Third' },
+        main:  { l: 2,  t: 9, w: 59, h: 85, label: 'Main Left' },
+        st:    { l: 63, t: 9, w: 35, h: 41.5, label: 'Side Top' },
+        sb:    { l: 63, t: 52.5, w: 35, h: 41.5, label: 'Side Bottom' },
+        q1:    { l: 2,  t: 9, w: 47, h: 41.5, label: 'Top-Left Quarter' },
+        q2:    { l: 51, t: 9, w: 47, h: 41.5, label: 'Top-Right Quarter' },
+        q3:    { l: 2,  t: 52.5, w: 47, h: 41.5, label: 'Bottom-Left Quarter' },
+        q4:    { l: 51, t: 52.5, w: 47, h: 41.5, label: 'Bottom-Right Quarter' }
+      };
+
+      let userActive = false;
+      let autoId = null;
+      let dragging = false;
+      let offX = 0, offY = 0;
+      let hoveredKey = null;
+
+      function setHud(tag, text) {
+        hud.innerHTML = `<span class="hud-tag">${tag}</span><span>${text}</span>`;
+      }
+      function showGhost(key) {
+        const z = ZONES[key];
+        if (!z) { ghost.classList.remove('is-visible'); return; }
+        ghost.style.left = z.l + '%';
+        ghost.style.top = z.t + '%';
+        ghost.style.width = z.w + '%';
+        ghost.style.height = z.h + '%';
+        ghost.classList.add('is-visible');
+      }
+      function snapWin(key) {
+        const z = ZONES[key];
+        if (!z) return;
+        win.classList.add('is-anim');
+        win.style.left = z.l + '%';
+        win.style.top = z.t + '%';
+        win.style.width = z.w + '%';
+        win.style.height = z.h + '%';
+        ghost.classList.remove('is-visible');
+        tray.classList.remove('is-visible');
+        tiles.forEach((t) => t.classList.remove('is-hot'));
+        setHud('SNAPPED', `Terminal → ${z.label}`);
+      }
+      function resetWin() {
+        win.classList.add('is-anim');
+        win.style.left = '5%';
+        win.style.top = '24%';
+        win.style.width = '47%';
+        win.style.height = '61%';
+        ghost.classList.remove('is-visible');
+        tray.classList.remove('is-visible');
+        setHud('TRY IT', 'Drag the Terminal title bar toward the top edge — or click any tile');
+      }
+      function stopAuto() {
+        userActive = true;
+        clearTimeout(autoId);
+      }
+
+      resetBtn.addEventListener('click', () => { stopAuto(); resetWin(); });
+
+      tiles.forEach((t) => {
+        t.addEventListener('mouseenter', () => { stopAuto(); showGhost(t.dataset.zone); });
+        t.addEventListener('mouseleave', () => { if (!dragging) ghost.classList.remove('is-visible'); });
+        t.addEventListener('click', () => { stopAuto(); snapWin(t.dataset.zone); });
+      });
+
+      handle.addEventListener('pointerdown', (e) => {
+        stopAuto();
+        dragging = true;
+        hoveredKey = null;
+        const wr = win.getBoundingClientRect();
+        offX = e.clientX - wr.left;
+        offY = e.clientY - wr.top;
+        win.classList.remove('is-anim');
+        win.classList.add('is-dragging');
+        desktop.classList.add('is-dragging-mode');
+        handle.setPointerCapture(e.pointerId);
+        setHud('DRAGGING', 'Move into the top 64pt trigger band to summon the frosted tray');
+      });
+
+      handle.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dr = desktop.getBoundingClientRect();
+        const x = Math.max(6, Math.min(dr.width - 120, e.clientX - dr.left - offX));
+        const y = Math.max(28, Math.min(dr.height - 70, e.clientY - dr.top - offY));
+        win.style.left = ((x / dr.width) * 100).toFixed(2) + '%';
+        win.style.top = ((y / dr.height) * 100).toFixed(2) + '%';
+
+        const relY = e.clientY - dr.top;
+        if (relY < 115) tray.classList.add('is-visible');
+        else if (relY > 180) {
+          tray.classList.remove('is-visible');
+          ghost.classList.remove('is-visible');
+          hoveredKey = null;
+        }
+
+        let hit = null;
+        if (tray.classList.contains('is-visible')) {
+          for (const t of tiles) {
+            const tr = t.getBoundingClientRect();
+            const inside = e.clientX >= tr.left && e.clientX <= tr.right && e.clientY >= tr.top && e.clientY <= tr.bottom;
+            t.classList.toggle('is-hot', inside);
+            if (inside) hit = t.dataset.zone;
+          }
+        }
+        hoveredKey = hit;
+        if (hit) {
+          showGhost(hit);
+          setHud('DROP', `Release to snap into ${ZONES[hit].label}`);
+        } else if (tray.classList.contains('is-visible')) {
+          ghost.classList.remove('is-visible');
+          setHud('TRAY OPEN', 'Hover any zone to preview the destination frame');
+        }
+      });
+
+      const endDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        win.classList.remove('is-dragging');
+        desktop.classList.remove('is-dragging-mode');
+        if (hoveredKey) snapWin(hoveredKey);
+        else {
+          tray.classList.remove('is-visible');
+          ghost.classList.remove('is-visible');
+          setHud('FREE DROP', 'Outside top 64pt — window stays right where you dropped it');
+        }
+        hoveredKey = null;
+      };
+      handle.addEventListener('pointerup', endDrag);
+      handle.addEventListener('pointercancel', endDrag);
+
+      /* Gentle autoplay demo until user interacts */
+      if (!reducedMotion) {
+        const steps = [
+          () => { resetWin(); },
+          () => {
+            win.style.left = '14%'; win.style.top = '11%';
+            tray.classList.add('is-visible');
+            setHud('64pt TRIGGER', 'Frosted tray appears when dragging toward the top edge');
+          },
+          () => {
+            const tile = tray.querySelector('[data-zone="left"]');
+            tiles.forEach((t) => t.classList.remove('is-hot'));
+            tile.classList.add('is-hot');
+            showGhost('left');
+            setHud('PREVIEW', 'Hover any zone to preview the destination frame');
+          },
+          () => { snapWin('left'); }
+        ];
+        const waits = [1600, 1500, 1500, 2600];
+        let s = 0;
+        const tick = () => {
+          if (userActive) return;
+          steps[s]();
+          const w = waits[s];
+          s = (s + 1) % steps.length;
+          autoId = setTimeout(tick, w);
+        };
+        autoId = setTimeout(tick, 1200);
+      }
+
+      /* ==============================================================
+         3. SNAP STUDIO TABS
+      ============================================================== */
+      const tabs = document.querySelectorAll('.studio-tab');
+      const panels = document.querySelectorAll('.studio-panel');
+      tabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          tabs.forEach((t) => {
+            const on = t === tab;
+            t.classList.toggle('is-active', on);
+            t.setAttribute('aria-selected', String(on));
+          });
+          panels.forEach((p) => p.classList.toggle('is-active', p.id === 'panel-' + tab.dataset.tab));
+        });
+      });
+
+      /* ==============================================================
+         4. STUDIO TAB 1: REAL 12x12 SCREEN-SHAPED LAYOUT EDITOR
+      ============================================================== */
+      const layouts = [
+        { id: 'halves', name: 'Halves', readonly: true, zones: [{ x: 0, y: 0, w: 6, h: 12 }, { x: 6, y: 0, w: 6, h: 12 }] },
+        { id: 'thirds', name: 'Thirds', readonly: true, zones: [{ x: 0, y: 0, w: 4, h: 12 }, { x: 4, y: 0, w: 4, h: 12 }, { x: 8, y: 0, w: 4, h: 12 }] },
+        { id: 'mainside', name: 'Main + Side', readonly: true, zones: [{ x: 0, y: 0, w: 8, h: 12 }, { x: 8, y: 0, w: 4, h: 6 }, { x: 8, y: 6, w: 4, h: 6 }] },
+        { id: 'studio', name: 'Studio Focus', readonly: false, zones: [{ x: 0, y: 0, w: 7, h: 12 }, { x: 7, y: 0, w: 5, h: 7 }, { x: 7, y: 7, w: 5, h: 5 }] }
+      ];
+      let activeLayId = 'studio';
+      let selZone = 0;
+
+      const wsList = document.getElementById('wsLayoutList');
+      const wsCanvas = document.getElementById('wsCanvas');
+      const wsTitle = document.getElementById('wsEditorTitle');
+      const wsBadge = document.getElementById('wsEditorBadge');
+      const wsDupBtn = document.getElementById('wsDupBtn');
+      const wsAddBtn = document.getElementById('wsAddZoneBtn');
+      const wsNewBtn = document.getElementById('wsNewBtn');
+
+      const getLay = () => layouts.find((l) => l.id === activeLayId) || layouts[0];
+
+      function renderStudioEditor() {
+        const lay = getLay();
+        wsList.innerHTML = '';
+        layouts.forEach((item) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'ws-row' + (item.id === activeLayId ? ' is-active' : '');
+          const thumbHtml = item.zones.map((z) =>
+            `<span class="mini-thumb-zone" style="left:calc(${(z.x/12)*100}% + 2px);top:calc(${(z.y/12)*100}% + 2px);width:calc(${(z.w/12)*100}% - 4px);height:calc(${(z.h/12)*100}% - 4px);"></span>`
+          ).join('');
+          btn.innerHTML = `
+            <span class="mini-thumb">${thumbHtml}</span>
+            <span>
+              <span class="ws-row-name">${item.name}</span>
+              <span class="ws-row-meta">${item.readonly ? 'Built-in' : 'Custom'}</span>
+            </span>`;
+          btn.addEventListener('click', () => {
+            activeLayId = item.id;
+            selZone = 0;
+            renderStudioEditor();
+          });
+          wsList.appendChild(btn);
+        });
+
+        wsTitle.textContent = lay.name;
+        wsBadge.textContent = lay.readonly ? 'Built-in · Read-only' : 'Custom · 12×12';
+        wsAddBtn.style.display = lay.readonly ? 'none' : 'inline-flex';
+        wsDupBtn.textContent = lay.readonly ? 'Duplicate to edit' : 'Duplicate';
+        wsDupBtn.classList.toggle('ws-btn--blue', lay.readonly);
+
+        wsCanvas.querySelectorAll('.c-zone').forEach((n) => n.remove());
+        lay.zones.forEach((z, idx) => {
+          const el = document.createElement('div');
+          el.className = 'c-zone' + (lay.readonly ? ' is-readonly' : '') + (!lay.readonly && idx === selZone ? ' is-selected' : '');
+          el.style.left = `calc(${(z.x / 12) * 100}% + 2px)`;
+          el.style.top = `calc(${(z.y / 12) * 100}% + 2px)`;
+          el.style.width = `calc(${(z.w / 12) * 100}% - 4px)`;
+          el.style.height = `calc(${(z.h / 12) * 100}% - 4px)`;
+          el.innerHTML = `<span class="c-zone-num">${idx + 1}</span>`;
+
+          if (!lay.readonly) {
+            const xBtn = document.createElement('button');
+            xBtn.type = 'button';
+            xBtn.className = 'c-zone-x';
+            xBtn.textContent = '×';
+            xBtn.setAttribute('aria-label', `Remove zone ${idx + 1}`);
+            xBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              lay.zones.splice(idx, 1);
+              selZone = Math.max(0, Math.min(selZone, lay.zones.length - 1));
+              renderStudioEditor();
+            });
+            el.appendChild(xBtn);
+
+            const grip = document.createElement('div');
+            grip.className = 'c-zone-grip';
+            el.appendChild(grip);
+
+            el.addEventListener('pointerdown', (e) => {
+              if (e.target === xBtn) return;
+              selZone = idx;
+              const isResize = e.target === grip;
+              const rect = wsCanvas.getBoundingClientRect();
+              const sx = e.clientX, sy = e.clientY;
+              const orig = { ...z };
+              el.setPointerCapture(e.pointerId);
+
+              const move = (ev) => {
+                const dx = Math.round(((ev.clientX - sx) / rect.width) * 12);
+                const dy = Math.round(((ev.clientY - sy) / rect.height) * 12);
+                if (isResize) {
+                  z.w = Math.max(2, Math.min(12 - orig.x, orig.w + dx));
+                  z.h = Math.max(2, Math.min(12 - orig.y, orig.h + dy));
+                } else {
+                  z.x = Math.max(0, Math.min(12 - orig.w, orig.x + dx));
+                  z.y = Math.max(0, Math.min(12 - orig.h, orig.y + dy));
+                }
+                el.style.left = `calc(${(z.x / 12) * 100}% + 2px)`;
+                el.style.top = `calc(${(z.y / 12) * 100}% + 2px)`;
+                el.style.width = `calc(${(z.w / 12) * 100}% - 4px)`;
+                el.style.height = `calc(${(z.h / 12) * 100}% - 4px)`;
+              };
+              const up = () => {
+                el.removeEventListener('pointermove', move);
+                el.removeEventListener('pointerup', up);
+                renderStudioEditor();
+              };
+              el.addEventListener('pointermove', move);
+              el.addEventListener('pointerup', up);
+            });
+          }
+          wsCanvas.appendChild(el);
+        });
+      }
+
+      wsDupBtn.addEventListener('click', () => {
+        const src = getLay();
+        const id = 'copy-' + Date.now();
+        layouts.push({ id, name: src.name + ' Copy', readonly: false, zones: src.zones.map((z) => ({ ...z })) });
+        activeLayId = id;
+        selZone = 0;
+        renderStudioEditor();
+      });
+      wsNewBtn.addEventListener('click', () => {
+        const id = 'new-' + Date.now();
+        layouts.push({ id, name: 'Custom ' + layouts.length, readonly: false, zones: [{ x: 0, y: 0, w: 6, h: 12 }, { x: 6, y: 0, w: 6, h: 12 }] });
+        activeLayId = id;
+        selZone = 0;
+        renderStudioEditor();
+      });
+      wsAddBtn.addEventListener('click', () => {
+        const lay = getLay();
+        if (lay.readonly || lay.zones.length >= 8) return;
+        const ox = (lay.zones.length * 2) % 8;
+        lay.zones.push({ x: ox, y: 2, w: 4, h: 6 });
+        selZone = lay.zones.length - 1;
+        renderStudioEditor();
+      });
+      renderStudioEditor();
+
+      /* ==============================================================
+         5. STUDIO TAB 2: KEYBOARD SHORTCUTS
+      ============================================================== */
+      const kbdWin = document.getElementById('kbdWin');
+      const kbdToast = document.getElementById('kbdToast');
+      const kbdDisp = document.getElementById('kbdDisplayName');
+      const chordBtns = document.querySelectorAll('.chord-row');
+
+      const CHORDS = {
+        fill:   { l: 2, t: 9, w: 96, h: 86, msg: 'Fill Window · ⌃⌥↩' },
+        left:   { l: 2, t: 9, w: 47, h: 86, msg: 'Left Half · ⌃⌥←' },
+        right:  { l: 51, t: 9, w: 47, h: 86, msg: 'Right Half · ⌃⌥→' },
+        top:    { l: 2, t: 9, w: 96, h: 42, msg: 'Top Half · ⌃⌥↑' },
+        bottom: { l: 2, t: 53, w: 96, h: 42, msg: 'Bottom Half · ⌃⌥↓' },
+        center: { l: 16, t: 16, w: 68, h: 68, msg: 'Centered · ⌃⌥C' }
+      };
+      let hist = [{ l: 16, t: 16, w: 68, h: 68 }];
+      let dispIdx = 1;
+      let toastId = null;
+
+      function flashToast(m) {
+        kbdToast.textContent = m;
+        kbdToast.classList.add('is-show');
+        clearTimeout(toastId);
+        toastId = setTimeout(() => kbdToast.classList.remove('is-show'), 1600);
+      }
+      function setKbdFrame(f) {
+        kbdWin.style.left = f.l + '%';
+        kbdWin.style.top = f.t + '%';
+        kbdWin.style.width = f.w + '%';
+        kbdWin.style.height = f.h + '%';
+      }
+
+      chordBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          chordBtns.forEach((b) => b.classList.toggle('is-active', b === btn));
+          const c = btn.dataset.chord;
+          if (c === 'undo') {
+            if (hist.length > 1) hist.pop();
+            setKbdFrame(hist[hist.length - 1]);
+            flashToast('Undo Last Snap · ⌃⌥Z');
+            return;
+          }
+          if (c === 'next') {
+            dispIdx = dispIdx === 1 ? 2 : 1;
+            kbdDisp.textContent = dispIdx === 1 ? 'Display 1 · Built-in Retina' : 'Display 2 · Pro Display XDR';
+            kbdWin.style.transform = 'scale(0.95)';
+            setTimeout(() => { kbdWin.style.transform = ''; }, 220);
+            flashToast(`Moved to Display ${dispIdx} · ⌃⌥N`);
+            return;
+          }
+          const f = CHORDS[c];
+          if (!f) return;
+          hist.push({ l: f.l, t: f.t, w: f.w, h: f.h });
+          setKbdFrame(f);
+          flashToast(f.msg);
+        });
+      });
+
+      /* ==============================================================
+         6. STUDIO TAB 3: LOCALE & VOICEOVER AX INSPECTOR
+      ============================================================== */
+      const NL = {
+        en: {
+          title: 'General Settings',
+          pill: 'Follows macOS',
+          r1: 'Global Keyboard Shortcuts', v1: 'Enabled',
+          r2: 'Accessibility Permission', v2: 'Granted',
+          r3: 'Export Configuration',
+          r4: 'Import Configuration'
+        },
+        vi: {
+          title: 'Cài đặt chung',
+          pill: 'Theo macOS',
+          r1: 'Phím tắt toàn cục', v1: 'Đang bật',
+          r2: 'Quyền Trợ năng', v2: 'Đã cấp quyền',
+          r3: 'Xuất cấu hình',
+          r4: 'Nhập cấu hình'
+        }
+      };
+
+      document.querySelectorAll('[data-nlang]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-nlang]').forEach((b) => b.classList.toggle('is-active', b === btn));
+          const d = NL[btn.dataset.nlang];
+          document.getElementById('nlTitle').textContent = d.title;
+          document.getElementById('nlPill').textContent = d.pill;
+          document.getElementById('nlRow1').textContent = d.r1;
+          document.getElementById('nlVal1').textContent = d.v1;
+          document.getElementById('nlRow2').textContent = d.r2;
+          document.getElementById('nlVal2').textContent = d.v2;
+          document.getElementById('nlRow3').textContent = d.r3;
+          document.getElementById('nlRow4').textContent = d.r4;
+        });
+      });
+
+      const a11yWin = document.getElementById('a11yWin');
+      document.querySelectorAll('[data-a11y]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('[data-a11y]').forEach((b) => b.classList.toggle('is-active', b === btn));
+          a11yWin.classList.toggle('show-a11y', btn.dataset.a11y === 'on');
+        });
+      });
+
+      /* Copy Build Command */
+      const copyBtn = document.getElementById('copyBuildBtn');
+      copyBtn.addEventListener('click', () => {
+        const text = `cmake -S . -B build/snap-debug -DWADA_BUILD_SNAP=ON -DWADA_BUILD_TESTS=ON\ncmake --build build/snap-debug --parallel\nctest --test-dir build/snap-debug --output-on-failure\nopen "build/snap-debug/Wada Snap.app"`;
+        navigator.clipboard?.writeText(text);
+        copyBtn.textContent = 'Copied!';
+        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1600);
+      });
+    })();
+  </script>
+</body>
+</html>
