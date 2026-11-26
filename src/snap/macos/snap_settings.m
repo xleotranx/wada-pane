@@ -599,9 +599,8 @@ static void compose_editor(cui_ctx *ui, snap_settings_ui_state *s, const snap_st
 static void compose_add_menu(cui_ctx *ui, snap_settings_ui_state *s, const snap_storage_snapshot *snap,
                              int *pending_template, char *pending_add) {
     cui_popover(ui, "add_pop", .placement = CUI_PLACE_BOTTOM_END, .width = 220, .pad = 6, .gap = 2) {
-        cui_text(ui, wada_tr("Start from"), .size = 11, .font = CUI_FONT_MEDIUM,
-                 .color = CUI_COLOR_TEXT_MUTED);
-        cui_gap(ui, 4);
+        /* CUI's menu label: inset like the items below it. */
+        cui_menu_label(ui, wada_tr("Start from"));
         for (int t = 0; t < SNAP_TPL_COUNT; t++) {
             cui_push_id_int(ui, t);
             /* Overlay children do not report a rect, so the item sits in a box
@@ -627,10 +626,8 @@ static void compose_add_menu(cui_ctx *ui, snap_settings_ui_state *s, const snap_
             const snap_layout *lay = &snap->layouts.items[i];
             if (tray_has_id(s, lay->id)) continue;
             if (!header) {
-                cui_gap(ui, 6);
-                cui_text(ui, wada_tr("Add back to the tray"), .size = 11, .font = CUI_FONT_MEDIUM,
-                         .color = CUI_COLOR_TEXT_MUTED);
-                cui_gap(ui, 4);
+                cui_menu_separator(ui);
+                cui_menu_label(ui, wada_tr("Add back to the tray"));
                 header = true;
             }
             cui_push_id_int(ui, 100 + i);
@@ -1343,6 +1340,8 @@ BOOL snap_settings_render_screenshots(const char *outDir, BOOL lightTheme) {
         }
         st.selected_zone_idx = 0;
         st.drag_mode = SNAP_GRID_DRAG_NONE;
+        /* WADA_SHOT_MENU: capture Snapping with the + menu open. */
+        st.want_add_popover = (t == 0 && getenv("WADA_SHOT_MENU") != NULL);
         /* Settle the segmented glide and canvas rects. */
         for (int f = 0; f < 24; f++) {
             cui_set_viewport(ui, (float)w, (float)h, (float)scale);
