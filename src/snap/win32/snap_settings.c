@@ -63,6 +63,10 @@ struct snap_settings {
     char ws_args_for_id[SNAP_MAX_ID_BYTES];
     int ws_args_for_idx;
     bool ws_args_dirty;
+    cui_rect ws_row_rect[SNAP_MAX_GROUPS];
+    cui_rect ws_play_rect[SNAP_MAX_GROUPS];
+    cui_rect ws_entry_row_rect[SNAP_MAX_GROUP_WINDOWS];
+    cui_rect ws_entry_ctrl_rect[SNAP_MAX_GROUP_WINDOWS];
 };
 
 static bool cui_rect_contains_pt(cui_rect r, cui_vec2 p) {
@@ -876,37 +880,47 @@ static void compose_workspaces(cui_ctx *ui, snap_settings *s, const snap_storage
                         }
                     }
                 } else {
-                    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .scroll_y = true, .gap = 6) {
+                    cui_vec2 mouse = cui_mouse_pos(ui);
+                    bool clicked = cui_mouse_clicked(ui, CUI_MOUSE_LEFT);
+                    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .scroll_y = true, .gap = 4) {
                         for (int i = 0; i < snap->groups.count; i++) {
                             const snap_group *g = &snap->groups.items[i];
                             bool selected = (i == sel_idx);
+                            bool row_hover = cui_rect_contains_pt(s->ws_row_rect[i], mouse);
+                            char row_id[48];
+                            snprintf(row_id, sizeof row_id, "ws_row_%d", i);
                             cui_push_id_int(ui, i);
-                            if (cui_card_begin(ui, &(cui_card_opts){
-                                    .width = CUI_FILL, .pad = 8, .gap = 8,
-                                    .dir = CUI_ROW, .align = CUI_ALIGN_CENTER,
-                                    .hoverable = true, .selected = selected})) {
+                            cui_box(ui, .id = row_id, .width = CUI_FILL, .dir = CUI_ROW,
+                                    .align = CUI_ALIGN_CENTER, .gap = 8,
+                                    .pad_x = 8.0f, .pad_y = 6.0f, .radius = 8.0f,
+                                    .bg = selected ? CUI_COLOR_ACCENT_SUBTLE
+                                                   : (row_hover ? CUI_COLOR_HOVER : (cui_color){0})) {
+                                snap_workspace_thumb_data td = { g, snap->prefs.light_theme };
+                                char cid[64];
+                                snprintf(cid, sizeof cid, "ws_thumb_%s", g->id);
+                                cui_canvas(ui, cid, CUI_PX(38), CUI_PX(24),
+                                           snap_paint_workspace_thumb, &td, sizeof td);
+                                cui_column(ui, .width = CUI_FILL, .gap = 1) {
+                                    cui_text(ui, g->name, .font = CUI_FONT_MEDIUM, .size = 13,
+                                             .nowrap = true, .width = CUI_FILL,
+                                             .color = selected ? CUI_COLOR_ACCENT : CUI_COLOR_FOREGROUND);
+                                    char cnt_buf[32];
+                                    snprintf(cnt_buf, sizeof cnt_buf, "%d %s", g->window_count,
+                                             g->window_count == 1 ? wada_tr("App") : wada_tr("Apps"));
+                                    cui_text(ui, cnt_buf, .size = 11, .color = CUI_COLOR_TEXT_MUTED);
+                                }
+                                if (cui_icon_button_ex(ui, CUI_ICON_PLAY,
+                                    &(cui_button_opts){.variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM,
+                                                       .color = row_hover ? CUI_COLOR_FOREGROUND : CUI_COLOR_TEXT_MUTED,
+                                                       .tooltip = wada_tr("Restore")})) {
+                                    snprintf(pending_restore, sizeof pending_restore, "%s", g->id);
+                                }
+                                s->ws_play_rect[i] = cui_last_rect(ui);
+                            }
+                            s->ws_row_rect[i] = cui_get_rect(ui, cui_make_id(ui, row_id));
+                            if (clicked && row_hover && !cui_rect_contains_pt(s->ws_play_rect[i], mouse)) {
                                 snprintf(pending_select, sizeof pending_select, "%s", g->id);
                             }
-                            snap_workspace_thumb_data td = { g, snap->prefs.light_theme };
-                            char cid[64];
-                            snprintf(cid, sizeof cid, "ws_thumb_%s", g->id);
-                            cui_canvas(ui, cid, CUI_PX(38), CUI_PX(24),
-                                       snap_paint_workspace_thumb, &td, sizeof td);
-                            cui_column(ui, .width = CUI_FILL, .gap = 1) {
-                                cui_text(ui, g->name, .font = CUI_FONT_MEDIUM, .size = 13,
-                                         .nowrap = true, .width = CUI_FILL,
-                                         .color = selected ? CUI_COLOR_ACCENT : CUI_COLOR_FOREGROUND);
-                                char cnt_buf[32];
-                                snprintf(cnt_buf, sizeof cnt_buf, "%d %s", g->window_count,
-                                         g->window_count == 1 ? wada_tr("App") : wada_tr("Apps"));
-                                cui_text(ui, cnt_buf, .size = 11, .color = CUI_COLOR_TEXT_MUTED);
-                            }
-                            if (cui_icon_button_ex(ui, CUI_ICON_PLAY,
-                                &(cui_button_opts){.variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM,
-                                                   .tooltip = wada_tr("Restore")})) {
-                                snprintf(pending_restore, sizeof pending_restore, "%s", g->id);
-                            }
-                            cui_card_end(ui);
                             cui_pop_id(ui);
                         }
                     }
@@ -958,7 +972,7 @@ static void compose_workspaces(cui_ctx *ui, snap_settings *s, const snap_storage
                     snap_workspace_preview_data pd = {
                         sel_grp, s->ws_selected_entry, s->ws_hover_entry, snap->prefs.light_theme
                     };
-                    cui_canvas_result cres = cui_canvas(ui, "ws_preview_canvas", CUI_FILL, CUI_PX(172),
+                    cui_canvas_result cres = cui_canvas(ui, "ws_preview_canvas", CUI_FILL, CUI_PX(216),
                                                         snap_paint_workspace_preview, &pd, sizeof pd);
                     if (cres.hovered) {
                         s->ws_hover_entry = snap_workspace_hit_test(cres.rect, sel_grp, cres.mouse.x, cres.mouse.y);
@@ -971,66 +985,95 @@ static void compose_workspaces(cui_ctx *ui, snap_settings *s, const snap_storage
                         if (hit >= 0) select_entry_idx = hit;
                     }
 
-                    cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8) {
+                    cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8, .pad_x = 2.0f) {
                         cui_label(ui, wada_tr("Apps"));
                         char count_str[24];
                         snprintf(count_str, sizeof count_str, "%d", sel_grp->window_count);
                         cui_badge(ui, count_str, .size = CUI_SIZE_SM);
+                        cui_spacer(ui);
+                        cui_text(ui, wada_tr("Auto-launch"), .size = 11, .color = CUI_COLOR_TEXT_MUTED);
+                        if (sel_grp->window_count > 1) cui_gap(ui, 34.0f);
                     }
 
-                    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .scroll_y = true, .gap = 6) {
+                    cui_vec2 emouse = cui_mouse_pos(ui);
+                    bool eclicked = cui_mouse_clicked(ui, CUI_MOUSE_LEFT);
+                    cui_box(ui, .width = CUI_FILL, .height = CUI_FILL, .scroll_y = true,
+                            .bg = CUI_COLOR_SURFACE, .border = 1.0f,
+                            .border_color = CUI_COLOR_BORDER_SUBTLE, .radius = 12.0f, .clip = true) {
                         for (int i = 0; i < sel_grp->window_count; i++) {
+                            if (i > 0) cui_separator(ui);
                             const snap_group_entry *e = &sel_grp->windows[i];
                             bool esel = (i == s->ws_selected_entry);
+                            bool erow_hover = cui_rect_contains_pt(s->ws_entry_row_rect[i], emouse);
+
+                            char hdr_id[48];
+                            snprintf(hdr_id, sizeof hdr_id, "ws_entry_hdr_%d", i);
                             cui_push_id_int(ui, 1000 + i);
-                            if (cui_card_begin(ui, &(cui_card_opts){
-                                    .width = CUI_FILL, .pad = 10, .gap = 8,
-                                    .dir = CUI_COLUMN, .hoverable = true, .selected = esel})) {
-                                select_entry_idx = i;
-                            }
-                            cui_row(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENTER, .gap = 8) {
-                                char num[8];
-                                snprintf(num, sizeof num, "%d", i + 1);
-                                cui_badge(ui, num, .size = CUI_SIZE_SM,
-                                          .tone = esel ? CUI_TONE_ACCENT : CUI_TONE_NEUTRAL);
+                            cui_column(ui, .width = CUI_FILL,
+                                       .bg = esel ? CUI_COLOR_ACCENT_SUBTLE
+                                                  : (erow_hover ? CUI_COLOR_HOVER : (cui_color){0})) {
+                                cui_row(ui, .id = hdr_id, .width = CUI_FILL, .align = CUI_ALIGN_CENTER,
+                                        .gap = 10, .pad_x = 12.0f, .pad_y = 8.0f) {
+                                    char num[8];
+                                    snprintf(num, sizeof num, "%d", i + 1);
+                                    cui_badge(ui, num, .size = CUI_SIZE_SM,
+                                              .tone = esel ? CUI_TONE_ACCENT : CUI_TONE_NEUTRAL);
 
-                                const char *title = e->app_name[0] ? e->app_name : e->bundle_id;
-                                cui_text(ui, title, .font = CUI_FONT_MEDIUM, .size = 13,
-                                         .nowrap = true, .width = CUI_FILL);
+                                    const char *title = e->app_name[0] ? e->app_name : e->bundle_id;
+                                    cui_text(ui, title, .font = CUI_FONT_MEDIUM, .size = 13,
+                                             .nowrap = true, .width = CUI_FILL);
 
-                                bool launch_val = e->launch_if_missing;
-                                cui_push_id(ui, "ws_launch_sw");
-                                if (cui_switch(ui, wada_tr("Auto-launch"), &launch_val,
-                                               .disabled = (e->app_path[0] == '\0'))) {
-                                    toggle_entry_idx = i;
-                                    toggle_entry_val = launch_val;
+                                    if (!esel && e->launch_args[0]) {
+                                        cui_box(ui, .max_width = 140.0f, .clip = true) {
+                                            cui_text(ui, e->launch_args, .size = 11,
+                                                     .color = CUI_COLOR_TEXT_MUTED, .nowrap = true);
+                                        }
+                                    }
+
+                                    cui_row(ui, .id = "ws_ctrl_grp", .align = CUI_ALIGN_CENTER, .gap = 6) {
+                                        bool launch_val = e->launch_if_missing;
+                                        cui_push_id(ui, "ws_launch_sw");
+                                        if (cui_switch(ui, "", &launch_val,
+                                                       .disabled = (e->app_path[0] == '\0'))) {
+                                            toggle_entry_idx = i;
+                                            toggle_entry_val = launch_val;
+                                        }
+                                        cui_pop_id(ui);
+
+                                        if (sel_grp->window_count > 1) {
+                                            if (cui_icon_button_ex(ui, CUI_ICON_X,
+                                                &(cui_button_opts){.variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM,
+                                                                   .color = erow_hover ? CUI_COLOR_FOREGROUND : CUI_COLOR_TEXT_MUTED,
+                                                                   .tooltip = wada_tr("Remove app")})) {
+                                                remove_entry_idx = i;
+                                            }
+                                        }
+                                    }
+                                    s->ws_entry_ctrl_rect[i] = cui_get_rect(ui, cui_make_id(ui, "ws_ctrl_grp"));
                                 }
-                                cui_pop_id(ui);
+                                s->ws_entry_row_rect[i] = cui_get_rect(ui, cui_make_id(ui, hdr_id));
+                                if (eclicked && erow_hover && !cui_rect_contains_pt(s->ws_entry_ctrl_rect[i], emouse)) {
+                                    select_entry_idx = i;
+                                }
 
-                                if (sel_grp->window_count > 1) {
-                                    if (cui_icon_button_ex(ui, CUI_ICON_X,
-                                        &(cui_button_opts){.variant = CUI_BUTTON_GHOST, .size = CUI_SIZE_SM,
-                                                           .tooltip = wada_tr("Remove app")})) {
-                                        remove_entry_idx = i;
+                                if (esel) {
+                                    cui_column(ui, .width = CUI_FILL, .gap = 6,
+                                               .pad_left = 38.0f, .pad_right = 12.0f, .pad_bottom = 10.0f) {
+                                        cui_text(ui, e->app_path[0] ? e->app_path : wada_tr("Path unavailable (rearrange only)"),
+                                                 .size = 11, .nowrap = true, .width = CUI_FILL,
+                                                 .color = CUI_COLOR_TEXT_MUTED);
+                                        if (e->app_path[0]) {
+                                            int ev = cui_input_ex(ui, "ws_launch_args", s->ws_args_buf, sizeof s->ws_args_buf,
+                                                                  &(cui_input_opts){.placeholder = wada_tr("Launch arguments or URL"),
+                                                                                    .size = CUI_SIZE_SM, .width = CUI_FILL});
+                                            if (ev & CUI_CHANGED) s->ws_args_dirty = true;
+                                            if ((ev & (CUI_SUBMITTED | CUI_BLURRED)) && s->ws_args_dirty) {
+                                                commit_args_now = true;
+                                            }
+                                        }
                                     }
                                 }
                             }
-
-                            if (esel) {
-                                cui_text(ui, e->app_path[0] ? e->app_path : wada_tr("Path unavailable (rearrange only)"),
-                                         .size = 11, .nowrap = true, .width = CUI_FILL,
-                                         .color = CUI_COLOR_TEXT_MUTED);
-                                if (e->app_path[0]) {
-                                    int ev = cui_input_ex(ui, "ws_launch_args", s->ws_args_buf, sizeof s->ws_args_buf,
-                                                          &(cui_input_opts){.placeholder = wada_tr("Launch arguments or URL"),
-                                                                            .size = CUI_SIZE_SM, .width = CUI_FILL});
-                                    if (ev & CUI_CHANGED) s->ws_args_dirty = true;
-                                    if ((ev & (CUI_SUBMITTED | CUI_BLURRED)) && s->ws_args_dirty) {
-                                        commit_args_now = true;
-                                    }
-                                }
-                            }
-                            cui_card_end(ui);
                             cui_pop_id(ui);
                         }
                     }

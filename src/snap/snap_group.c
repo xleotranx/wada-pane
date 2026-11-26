@@ -276,6 +276,7 @@ int snap_group_capture(const char *id,
     copy_str(out_group->name, sizeof out_group->name, name);
 
     int skipped = 0;
+    int disp_order[SNAP_MAX_GROUP_WINDOWS];
     for (int i = 0; i < live_count; i++) {
         const snap_live_window *w = &live[i];
         if (!w->eligible || !w->bundle_id[0] || w->frame.w <= 0.0 || w->frame.h <= 0.0) {
@@ -292,7 +293,10 @@ int snap_group_capture(const char *id,
             continue;
         }
 
-        snap_group_entry *e = &out_group->windows[out_group->window_count++];
+        int d_idx = (int)(disp - displays);
+        int out_i = out_group->window_count++;
+        disp_order[out_i] = d_idx;
+        snap_group_entry *e = &out_group->windows[out_i];
         copy_str(e->bundle_id, sizeof e->bundle_id, w->bundle_id);
         copy_str(e->role, sizeof e->role, w->role[0] ? w->role : "AXWindow");
         copy_str(e->ax_identifier, sizeof e->ax_identifier, w->ax_identifier);
@@ -308,6 +312,35 @@ int snap_group_capture(const char *id,
         copy_str(e->app_path, sizeof e->app_path, w->app_path);
         e->launch_args[0] = '\0';
         e->launch_if_missing = true;
+    }
+
+    /* Sort captured entries spatially: display order, vertical band, left-to-right, top-to-bottom. */
+    for (int i = 1; i < out_group->window_count; i++) {
+        snap_group_entry key = out_group->windows[i];
+        int key_d = disp_order[i];
+        int key_band = (int)floor(key.norm_frame.y * 4.0);
+        int j = i - 1;
+        while (j >= 0) {
+            const snap_group_entry *cur = &out_group->windows[j];
+            int cur_d = disp_order[j];
+            int cur_band = (int)floor(cur->norm_frame.y * 4.0);
+            bool key_before = false;
+            if (key_d != cur_d) {
+                key_before = (key_d < cur_d);
+            } else if (key_band != cur_band) {
+                key_before = (key_band < cur_band);
+            } else if (fabs(key.norm_frame.x - cur->norm_frame.x) > 1e-6) {
+                key_before = (key.norm_frame.x < cur->norm_frame.x);
+            } else {
+                key_before = (key.norm_frame.y < cur->norm_frame.y);
+            }
+            if (!key_before) break;
+            out_group->windows[j + 1] = out_group->windows[j];
+            disp_order[j + 1] = disp_order[j];
+            j--;
+        }
+        out_group->windows[j + 1] = key;
+        disp_order[j + 1] = key_d;
     }
 
     if (out_skipped) *out_skipped = skipped;

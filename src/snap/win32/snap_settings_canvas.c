@@ -265,14 +265,14 @@ static void compute_workspace_screens(cui_rect canvas, int dcount, cui_rect out_
     if (dcount < 1) dcount = 1;
     if (dcount > 4) dcount = 4;
 
-    float pad = 12.0f;
+    float pad = 10.0f;
     float gap = (dcount > 1) ? 10.0f : 0.0f;
     float aw = canvas.w - pad * 2.0f - gap * (float)(dcount - 1);
     float ah = canvas.h - pad * 2.0f;
     if (aw < 40.0f) aw = 40.0f;
     if (ah < 25.0f) ah = 25.0f;
 
-    const float aspect = 1.6f;
+    const float aspect = 1.78f;
     float sw = aw / (float)dcount;
     float sh = sw / aspect;
     if (sh > ah) {
@@ -285,6 +285,47 @@ static void compute_workspace_screens(cui_rect canvas, int dcount, cui_rect out_
     float start_y = canvas.y + (canvas.h - sh) * 0.5f;
     for (int d = 0; d < dcount; d++) {
         out_screens[d] = (cui_rect){start_x + (float)d * (sw + gap), start_y, sw, sh};
+    }
+}
+
+static void fit_label_to_width(cui_ctx *ui, cui_font font, float size, const char *src,
+                               float max_w, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!src || !src[0] || max_w <= 6.0f) return;
+
+    int slen = (int)strlen(src);
+    cui_text_metrics m = cui_measure_text(ui, font, size, src, slen);
+    if (m.width <= max_w) {
+        snprintf(out, cap, "%s", src);
+        return;
+    }
+
+    const char *ell = "\xe2\x80\xa6"; /* UTF-8 '…' */
+    char tmp[128];
+    int best = 0;
+    int pos = 0;
+    while (pos < slen && pos + 4 < (int)sizeof(tmp)) {
+        unsigned char c = (unsigned char)src[pos];
+        int step = 1;
+        if ((c & 0xE0) == 0xC0) step = 2;
+        else if ((c & 0xF0) == 0xE0) step = 3;
+        else if ((c & 0xF8) == 0xF0) step = 4;
+        if (pos + step > slen) break;
+
+        memcpy(tmp, src, (size_t)(pos + step));
+        snprintf(tmp + pos + step, sizeof(tmp) - (size_t)(pos + step), "%s", ell);
+        cui_text_metrics tm = cui_measure_text(ui, font, size, tmp, (int)strlen(tmp));
+        if (tm.width > max_w) break;
+        best = pos + step;
+        pos += step;
+    }
+
+    if (best > 0) {
+        size_t copy_n = (size_t)best;
+        if (copy_n + 4 > cap) copy_n = cap > 4 ? cap - 4 : 0;
+        memcpy(out, src, copy_n);
+        snprintf(out + copy_n, cap - copy_n, "%s", ell);
     }
 }
 
@@ -378,16 +419,22 @@ void snap_paint_workspace_preview(cui_ctx *ui, cui_rect r, void *user) {
     compute_workspace_screens(r, dcount, screens);
 
     cui_color screenFill = light ? snap_rgba(255, 255, 255, 255) : snap_rgba(17, 19, 24, 255);
-    cui_color screenEdge = light ? snap_rgba(219, 224, 233, 255) : snap_rgba(52, 57, 68, 255);
+    cui_color screenEdge = light ? snap_rgba(216, 222, 232, 255) : snap_rgba(52, 57, 68, 255);
+    cui_color shadowCol = light ? snap_rgba(15, 23, 42, 16) : snap_rgba(0, 0, 0, 70);
+    cui_color taskbarCol = light ? snap_rgba(226, 232, 240, 210) : snap_rgba(44, 50, 62, 210);
 
     for (int s = 0; s < dcount; s++) {
+        cui_draw_shadow(ui, screens[s], snap_corners(8.0f), 10.0f, 0.0f, (cui_vec2){0.0f, 2.0f}, shadowCol);
         cui_draw_rect_border(ui, screens[s], snap_corners(8.0f), screenFill, screenEdge, 1.0f);
+        cui_rect tb = {screens[s].x + 6.0f, screens[s].y + screens[s].h - 5.0f,
+                       fmaxf(12.0f, screens[s].w - 12.0f), 2.5f};
+        cui_draw_rect(ui, tb, snap_corners(1.25f), taskbarCol);
         if (dcount > 1) {
             char dlabel[32];
             int len = snprintf(dlabel, sizeof dlabel, wada_tr("Display %d"), s + 1);
             cui_color dc = light ? snap_rgba(148, 163, 184, 255) : snap_rgba(100, 116, 139, 255);
             cui_draw_text(ui, CUI_FONT_BODY, 10.0f,
-                          (cui_vec2){screens[s].x + 7.0f, screens[s].y + screens[s].h - 16.0f},
+                          (cui_vec2){screens[s].x + 8.0f, screens[s].y + screens[s].h - 19.0f},
                           dc, dlabel, len);
         }
     }
@@ -401,28 +448,62 @@ void snap_paint_workspace_preview(cui_ctx *ui, cui_rect r, void *user) {
 
         cui_color fill, stroke;
         if (is_sel) {
-            fill = light ? snap_rgba(37, 117, 245, 58) : snap_rgba(72, 152, 255, 72);
+            fill = light ? snap_rgba(37, 117, 245, 42) : snap_rgba(72, 152, 255, 58);
             stroke = light ? snap_rgba(29, 104, 236, 255) : snap_rgba(96, 174, 255, 255);
         } else if (is_hov) {
-            fill = light ? snap_rgba(148, 163, 184, 72) : snap_rgba(100, 116, 139, 86);
-            stroke = light ? snap_rgba(100, 116, 139, 220) : snap_rgba(148, 163, 184, 200);
+            fill = light ? snap_rgba(148, 163, 184, 52) : snap_rgba(100, 116, 139, 72);
+            stroke = light ? snap_rgba(100, 116, 139, 210) : snap_rgba(148, 163, 184, 195);
         } else {
-            fill = light ? snap_rgba(186, 198, 214, 68) : snap_rgba(74, 84, 102, 82);
-            stroke = light ? snap_rgba(148, 163, 184, 200) : snap_rgba(116, 128, 148, 185);
+            fill = light ? snap_rgba(226, 232, 240, 120) : snap_rgba(51, 59, 74, 120);
+            stroke = light ? snap_rgba(182, 193, 209, 210) : snap_rgba(88, 99, 118, 190);
         }
-        cui_draw_rect_border(ui, wr, snap_corners(5.0f), fill, stroke, is_sel ? 2.0f : 1.0f);
+        cui_draw_rect_border(ui, wr, snap_corners(6.0f), fill, stroke, is_sel ? 1.5f : 1.0f);
 
-        if (wr.w > 24.0f && wr.h > 18.0f) {
+        cui_push_clip(ui, wr);
+        if (wr.w >= 26.0f && wr.h >= 24.0f) {
+            cui_rect pill = {wr.x + 7.0f, wr.y + 7.0f, 18.0f, 18.0f};
+            cui_color pill_bg = is_sel
+                ? stroke
+                : (light ? snap_rgba(241, 245, 249, 240) : snap_rgba(38, 43, 54, 235));
+            cui_color pill_fg = is_sel
+                ? snap_rgba(255, 255, 255, 255)
+                : (light ? snap_rgba(71, 85, 105, 255) : snap_rgba(203, 213, 225, 255));
+            cui_draw_rect(ui, pill, snap_corners(5.0f), pill_bg);
+
+            char num[8];
+            int nlen = snprintf(num, sizeof num, "%d", i + 1);
+            cui_text_metrics nm = cui_measure_text(ui, CUI_FONT_MEDIUM, 11.0f, num, nlen);
+            cui_draw_text(ui, CUI_FONT_MEDIUM, 11.0f,
+                          (cui_vec2){pill.x + (pill.w - nm.width) * 0.5f, pill.y + 3.0f},
+                          pill_fg, num, nlen);
+
             const char *name = e->app_name[0] ? e->app_name : e->bundle_id;
-            char label[48];
-            int len = snprintf(label, sizeof label, "%d. %s", i + 1, name);
-            if (len > 18 && wr.w < 110.0f) {
-                snprintf(label, sizeof label, "%d. %.10s…", i + 1, name);
-                len = (int)strlen(label);
+            char fitted[128] = {0};
+            cui_color tc = is_sel ? (light ? snap_rgba(23, 86, 208, 255) : snap_rgba(147, 197, 253, 255))
+                                  : (light ? snap_rgba(51, 65, 85, 255) : snap_rgba(226, 232, 240, 255));
+            if (wr.h >= 52.0f) {
+                fit_label_to_width(ui, CUI_FONT_MEDIUM, 11.5f, name, wr.w - 16.0f, fitted, sizeof fitted);
+                if (fitted[0]) {
+                    cui_draw_text(ui, CUI_FONT_MEDIUM, 11.5f,
+                                  (cui_vec2){wr.x + 8.0f, wr.y + 31.0f},
+                                  tc, fitted, (int)strlen(fitted));
+                }
+            } else if (wr.w >= 64.0f) {
+                fit_label_to_width(ui, CUI_FONT_MEDIUM, 11.0f, name, wr.w - 36.0f, fitted, sizeof fitted);
+                if (fitted[0]) {
+                    cui_draw_text(ui, CUI_FONT_MEDIUM, 11.0f,
+                                  (cui_vec2){wr.x + 30.0f, wr.y + 9.0f},
+                                  tc, fitted, (int)strlen(fitted));
+                }
             }
-            cui_color tc = is_sel ? stroke
-                         : (light ? snap_rgba(51, 65, 85, 255) : snap_rgba(226, 232, 240, 255));
-            cui_draw_text(ui, CUI_FONT_MEDIUM, 11.0f, (cui_vec2){wr.x + 6.0f, wr.y + 5.0f}, tc, label, len);
         }
+        if (wr.w >= 28.0f && wr.h >= 28.0f) {
+            bool auto_on = (e->launch_if_missing && e->app_path[0] != '\0');
+            cui_color dot = auto_on
+                ? (light ? snap_rgba(22, 163, 74, 210) : snap_rgba(74, 222, 128, 210))
+                : (light ? snap_rgba(148, 163, 184, 150) : snap_rgba(100, 116, 139, 150));
+            cui_draw_circle(ui, (cui_vec2){wr.x + wr.w - 10.0f, wr.y + wr.h - 10.0f}, 3.0f, dot);
+        }
+        cui_pop_clip(ui);
     }
 }
