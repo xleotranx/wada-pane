@@ -3,6 +3,21 @@
 Notable changes, newest first. Wada Snap is pre-1.0: a minor bump may remove
 behaviour, and this one does.
 
+## [Unreleased]
+
+### Added
+- `--preview-tray`: the drag tray on screen without a drag, following the mouse
+  for hover and the drop target. No permissions needed, so a fresh unsigned
+  build can be checked straight away.
+
+### Changed
+- The drag tray draws zones straight on the glass: no box around each layout,
+  and idle zones read as available instead of disabled.
+
+### Fixed
+- The tray and toasts had square bottom corners and a rectangular shadow under
+  a rounded top. Both are now rounded all the way round.
+
 ## [0.2.0] - 2025-11-26
 
 Settings is rebuilt around what happens when you drag a window: two panes

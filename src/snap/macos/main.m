@@ -3,6 +3,7 @@
 
 #import "snap_agent.h"
 #import "snap_input.h"
+#import "snap_preview.h"
 #import "snap_settings.h"
 #import "snap_storage.h"
 #import "snap_windows.h"
@@ -56,6 +57,9 @@ int main(int argc, const char *argv[]) {
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--doctor") == 0) {
             return run_doctor();
+        }
+        if (strcmp(argv[i], "--preview-tray") == 0) {
+            return snap_preview_tray_run();
         }
         if (strcmp(argv[i], "--a11y-probe") == 0) {
             @autoreleasepool {

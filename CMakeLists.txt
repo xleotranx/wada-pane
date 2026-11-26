@@ -121,6 +121,7 @@ if(APPLE AND WADA_BUILD_SNAP)
         src/snap/macos/snap_hotkeys.m
         src/snap/macos/snap_cui_view.m
         src/snap/macos/snap_overlay.m
+        src/snap/macos/snap_preview.m
         src/snap/macos/snap_settings.m
         src/snap/macos/snap_settings_canvas.m
         "${WADA_SNAP_ICON}"

@@ -12,6 +12,22 @@
 - (BOOL)canBecomeMainWindow { return NO; }
 @end
 
+/* A behind-window blur ignores its layer's cornerRadius at the corners and the
+ * window shadow follows the unmasked rectangle. A stretchable mask image is
+ * what NSVisualEffectView honours for both. */
+static NSImage *snap_rounded_mask(CGFloat radius) {
+    CGFloat edge = radius * 2.0 + 1.0;
+    NSImage *img = [NSImage imageWithSize:NSMakeSize(edge, edge) flipped:NO
+                           drawingHandler:^BOOL(NSRect r) {
+        [[NSColor blackColor] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:r xRadius:radius yRadius:radius] fill];
+        return YES;
+    }];
+    img.capInsets = NSEdgeInsetsMake(radius, radius, radius, radius);
+    img.resizingMode = NSImageResizingModeStretch;
+    return img;
+}
+
 /* ---- Frosted Destination Preview View ---- */
 
 @interface SnapDestinationView : NSView
@@ -158,19 +174,15 @@
     double ox = _panelRect.x;
     double oy = _panelRect.y;
 
-    NSColor *cardBg = self.lightTheme
-        ? [NSColor colorWithWhite:0.0 alpha:0.05]
-        : [NSColor colorWithWhite:1.0 alpha:0.07];
-    NSColor *cardBorder = self.lightTheme
-        ? [NSColor colorWithWhite:0.0 alpha:0.08]
-        : [NSColor colorWithWhite:1.0 alpha:0.10];
-
+    /* Zones sit straight on the glass: spacing separates layouts, so there is
+     * no card box around each one. Idle zones are light enough to read as
+     * available rather than disabled. */
     NSColor *tileBg = self.lightTheme
-        ? [NSColor colorWithSRGBRed:0.55 green:0.60 blue:0.68 alpha:0.32]
-        : [NSColor colorWithSRGBRed:0.86 green:0.90 blue:0.96 alpha:0.20];
+        ? [NSColor colorWithWhite:0.0 alpha:0.07]
+        : [NSColor colorWithWhite:1.0 alpha:0.10];
     NSColor *tileBorder = self.lightTheme
-        ? [NSColor colorWithSRGBRed:0.42 green:0.47 blue:0.55 alpha:0.35]
-        : [NSColor colorWithSRGBRed:0.92 green:0.95 blue:1.00 alpha:0.22];
+        ? [NSColor colorWithWhite:0.0 alpha:0.16]
+        : [NSColor colorWithWhite:1.0 alpha:0.22];
 
     NSColor *tileActiveBg = self.lightTheme
         ? [NSColor colorWithSRGBRed:0.10 green:0.47 blue:0.98 alpha:0.92]
@@ -202,16 +214,6 @@
 
     for (int c = 0; c < _cardCount; c++) {
         const snap_tray_card *card = &_cards[c];
-        NSRect cr = NSMakeRect(card->card_rect.x - ox, card->card_rect.y - oy,
-                               card->card_rect.w, card->card_rect.h);
-        BOOL cardHasHover = (_hit.kind == SNAP_HIT_ZONE && _hit.stack_index == card->stack_index);
-
-        NSBezierPath *cp = [NSBezierPath bezierPathWithRoundedRect:cr xRadius:10.0 yRadius:10.0];
-        [cardBg setFill];
-        [cp fill];
-        [(cardHasHover ? [tileActiveBg colorWithAlphaComponent:0.55] : cardBorder) setStroke];
-        cp.lineWidth = cardHasHover ? 1.5 : 1.0;
-        [cp stroke];
 
         for (int i = 0; i < card->zone_count; i++) {
             const snap_tray_zone_tile *t = &_tiles[card->zone_start + i];
@@ -372,9 +374,7 @@
     _trayBlur = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
     _trayBlur.blendingMode = NSVisualEffectBlendingModeBehindWindow;
     _trayBlur.state = NSVisualEffectStateActive;
-    _trayBlur.wantsLayer = YES;
-    _trayBlur.layer.cornerRadius = 18.0;
-    _trayBlur.layer.masksToBounds = YES;
+    _trayBlur.maskImage = snap_rounded_mask(18.0);
 
     _trayView = [[SnapTrayContentView alloc] initWithFrame:_trayBlur.bounds];
     _trayView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -389,9 +389,7 @@
     _toastBlur = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 260, 40)];
     _toastBlur.blendingMode = NSVisualEffectBlendingModeBehindWindow;
     _toastBlur.state = NSVisualEffectStateActive;
-    _toastBlur.wantsLayer = YES;
-    _toastBlur.layer.cornerRadius = 14.0;
-    _toastBlur.layer.masksToBounds = YES;
+    _toastBlur.maskImage = snap_rounded_mask(14.0);
 
     _toastView = [[SnapToastContentView alloc] initWithFrame:_toastBlur.bounds];
     _toastView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -427,18 +425,26 @@
     }
     NSRect frame = snap_rect_to_appkit(geom->panel_rect);
     BOOL firstShow = !_trayVisible;
-    if (firstShow || !NSEqualRects(_lastTrayFrame, frame)) {
+    BOOL resized = firstShow || !NSEqualRects(_lastTrayFrame, frame);
+    if (resized) {
         _lastTrayFrame = frame;
         [_trayPanel setFrame:frame display:NO];
         _trayBlur.frame = NSMakeRect(0, 0, frame.size.width, frame.size.height);
         _trayView.frame = _trayBlur.bounds;
     }
     [_trayView updateGeometry:geom layouts:layouts activeHit:hit dwellProgress:dwellProgress];
+    if (resized) {
+        /* The shadow is taken from what the window last drew; redraw at the new
+         * size first, or it keeps the previous shape. */
+        [_trayPanel display];
+        [_trayPanel invalidateShadow];
+    }
 
     if (firstShow) {
         _trayVisible = YES;
         _trayPanel.alphaValue = 0.0;
         [_trayPanel orderFrontRegardless];
+        [_trayPanel invalidateShadow];
         [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
             ctx.duration = 0.12;
             ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
@@ -512,10 +518,12 @@
     _toastView.frame = _toastBlur.bounds;
     _toastView.message = nsMsg;
     [_toastView setNeedsDisplay:YES];
+    [_toastPanel display];
 
     [_toastTimer invalidate];
     _toastPanel.alphaValue = 0.0;
     [_toastPanel orderFrontRegardless];
+    [_toastPanel invalidateShadow];
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {
         ctx.duration = 0.14;
         ctx.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];

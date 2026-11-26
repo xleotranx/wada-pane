@@ -72,6 +72,14 @@ Run `--doctor` without starting input monitoring or moving windows:
 "./build/snap-debug/Wada Snap.app/Contents/MacOS/Wada Snap" --doctor
 ```
 
+See the drag tray without dragging — it follows the mouse for hover and the drop target, needs no permissions, and runs beside an installed copy (quit it from **Tray Preview** in the menu bar, or `Ctrl+C`):
+
+```bash
+"./build/snap-debug/Wada Snap.app/Contents/MacOS/Wada Snap" --preview-tray
+```
+
+It uses your own layouts and tray when no other Wada Snap is running, and the built-in ones otherwise.
+
 Override the local data directory for testing without touching your real database:
 
 ```bash
