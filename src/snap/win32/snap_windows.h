@@ -41,17 +41,29 @@ snap_window_ref *snap_window_resolve_focused(snap_rect *out_frame, uint32_t *out
 bool snap_window_read_frame(const snap_window_ref *ref, snap_rect *out_frame);
 snap_apply_result snap_window_apply_frame(const snap_window_ref *ref, snap_rect target, snap_rect *out_settled);
 
-/* Live window inventory for Save/Restore groups */
+/* Live window inventory for Save/Restore groups. Holds more windows than a
+ * group so a busy desktop does not push saved windows out of view. Heap only. */
+#define SNAP_INVENTORY_MAX 256
+
 typedef struct snap_inventory {
     int count;
-    snap_live_window windows[SNAP_MAX_GROUP_WINDOWS];
-    snap_window_ref *refs[SNAP_MAX_GROUP_WINDOWS];
+    snap_live_window windows[SNAP_INVENTORY_MAX];
+    snap_window_ref *refs[SNAP_INVENTORY_MAX];
 } snap_inventory;
 
+/* Visible, non-minimized windows: what Save captures. */
 void snap_inventory_capture(const char *salt_hex,
                             const snap_display *displays,
                             int display_count,
                             snap_inventory *out_inv);
+
+/* Same, optionally including minimized windows (with their restored frame),
+ * so restoring a workspace moves them instead of launching another copy. */
+void snap_inventory_capture_ex(const char *salt_hex,
+                               const snap_display *displays,
+                               int display_count,
+                               bool include_minimized,
+                               snap_inventory *out_inv);
 void snap_inventory_free(snap_inventory *inv);
 const snap_window_ref *snap_inventory_find_ref(const snap_inventory *inv, uint64_t live_id);
 

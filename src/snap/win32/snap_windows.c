@@ -180,9 +180,40 @@ static bool read_visual_rect(HWND hwnd, RECT *out_rect) {
     return false;
 }
 
-static bool is_window_eligible(HWND hwnd) {
+/* A minimized window's visual rect is the parked caption off-screen; its
+ * restored frame lives in the placement, in workspace coordinates. */
+static bool read_restored_rect(HWND hwnd, RECT *out_rect) {
+    WINDOWPLACEMENT wpl;
+    memset(&wpl, 0, sizeof wpl);
+    wpl.length = sizeof wpl;
+    if (!GetWindowPlacement(hwnd, &wpl)) return false;
+    RECT r = wpl.rcNormalPosition;
+    LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (!(ex & WS_EX_TOOLWINDOW)) {
+        HMONITOR hmon = MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi;
+        memset(&mi, 0, sizeof mi);
+        mi.cbSize = sizeof mi;
+        if (hmon && GetMonitorInfoW(hmon, &mi)) {
+            LONG dx = mi.rcWork.left - mi.rcMonitor.left;
+            LONG dy = mi.rcWork.top - mi.rcMonitor.top;
+            OffsetRect(&r, dx, dy);
+        }
+    }
+    if (r.right <= r.left || r.bottom <= r.top) return false;
+    *out_rect = r;
+    return true;
+}
+
+/* Visual rect for a normal window, restored rect for a minimized one. */
+static bool read_window_rect(HWND hwnd, RECT *out_rect) {
+    return IsIconic(hwnd) ? read_restored_rect(hwnd, out_rect) : read_visual_rect(hwnd, out_rect);
+}
+
+static bool is_window_eligible_ex(HWND hwnd, bool allow_minimized) {
     if (!hwnd || !IsWindow(hwnd)) return false;
-    if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return false;
+    if (!IsWindowVisible(hwnd)) return false;
+    if (IsIconic(hwnd) && !allow_minimized) return false;
 
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
@@ -203,10 +234,14 @@ static bool is_window_eligible(HWND hwnd) {
     if (is_window_cloaked(hwnd)) return false;
 
     RECT vr;
-    if (!read_visual_rect(hwnd, &vr)) return false;
+    if (!read_window_rect(hwnd, &vr)) return false;
     if ((vr.right - vr.left) < 80 || (vr.bottom - vr.top) < 60) return false;
 
     return true;
+}
+
+static bool is_window_eligible(HWND hwnd) {
+    return is_window_eligible_ex(hwnd, false);
 }
 
 static snap_rect rect_to_snap(RECT r) {
@@ -346,6 +381,7 @@ typedef struct inv_enum_ctx {
     const char *salt_hex;
     const snap_display *displays;
     int display_count;
+    bool include_minimized;
     snap_inventory *inv;
 } inv_enum_ctx;
 
@@ -599,11 +635,11 @@ bool snap_window_launch_app(const char *app_path, const char *launch_args, uint3
 
 static BOOL CALLBACK enum_inv_cb(HWND hwnd, LPARAM data) {
     inv_enum_ctx *ctx = (inv_enum_ctx *)data;
-    if (!ctx || ctx->inv->count >= SNAP_MAX_GROUP_WINDOWS) return FALSE;
-    if (!is_window_eligible(hwnd)) return TRUE;
+    if (!ctx || ctx->inv->count >= SNAP_INVENTORY_MAX) return FALSE;
+    if (!is_window_eligible_ex(hwnd, ctx->include_minimized)) return TRUE;
 
     RECT vr;
-    if (!read_visual_rect(hwnd, &vr)) return TRUE;
+    if (!read_window_rect(hwnd, &vr)) return TRUE;
     snap_rect frame = rect_to_snap(vr);
 
     int idx = ctx->inv->count;
@@ -641,14 +677,22 @@ static BOOL CALLBACK enum_inv_cb(HWND hwnd, LPARAM data) {
     return TRUE;
 }
 
+void snap_inventory_capture_ex(const char *salt_hex,
+                               const snap_display *displays,
+                               int display_count,
+                               bool include_minimized,
+                               snap_inventory *out_inv) {
+    if (!out_inv) return;
+    memset(out_inv, 0, sizeof *out_inv);
+    inv_enum_ctx ctx = { salt_hex, displays, display_count, include_minimized, out_inv };
+    EnumWindows(enum_inv_cb, (LPARAM)&ctx);
+}
+
 void snap_inventory_capture(const char *salt_hex,
                             const snap_display *displays,
                             int display_count,
                             snap_inventory *out_inv) {
-    if (!out_inv) return;
-    memset(out_inv, 0, sizeof *out_inv);
-    inv_enum_ctx ctx = { salt_hex, displays, display_count, out_inv };
-    EnumWindows(enum_inv_cb, (LPARAM)&ctx);
+    snap_inventory_capture_ex(salt_hex, displays, display_count, false, out_inv);
 }
 
 void snap_inventory_free(snap_inventory *inv) {

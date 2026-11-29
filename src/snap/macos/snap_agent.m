@@ -137,14 +137,10 @@ static void snap_system_lang(char *out, size_t cap) {
         [NSApp terminate:nil];
         return;
     }
-    if (_storage) {
-        if (snap_storage_load_snapshot(_storage, &_snapshot, &err) != WADA_OK) {
-            _snapshot.prefs.paused = true;
-        }
-    } else {
+    if (!_storage || ![self reloadSnapshot:&err]) {
+        /* Keep the defaults above; just stay paused until storage works. */
         _snapshot.prefs.paused = true;
     }
-
     snap_system_lang(_snapshot.prefs.lang, sizeof _snapshot.prefs.lang);
     _snapshot.prefs.light_theme = snap_system_prefers_light();
     wada_i18n_set_lang_code(_snapshot.prefs.lang);
@@ -172,6 +168,26 @@ static void snap_system_lang(char *out, size_t cap) {
         if (_storage) snap_storage_save_prefs(_storage, &_snapshot.prefs, NULL);
         [self openSettingsOnTab:SNAP_SETTINGS_TAB_GENERAL];
     }
+}
+
+/* Loads storage into a scratch snapshot and only replaces the live one when
+ * the whole load succeeds, so a failed read never wipes in-memory state.
+ * Appearance and language always come from the system, not from storage. */
+- (BOOL)reloadSnapshot:(wada_err *)err {
+    if (!_storage) return NO;
+    snap_storage_snapshot *fresh = (snap_storage_snapshot *)calloc(1, sizeof *fresh);
+    if (!fresh) {
+        wada_err_set(err, WADA_ERR_NOMEM, "reload snapshot");
+        return NO;
+    }
+    BOOL ok = snap_storage_load_snapshot(_storage, fresh, err) == WADA_OK;
+    if (ok) {
+        snap_system_lang(fresh->prefs.lang, sizeof fresh->prefs.lang);
+        fresh->prefs.light_theme = snap_system_prefers_light();
+        _snapshot = *fresh;
+    }
+    free(fresh);
+    return ok;
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
@@ -721,23 +737,34 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
         if (intent.should_snap) {
             snap_rect target = intent.target_rect;
             uint64_t wid = intent.window_id;
-            /* Queue single window operation after native drag ends */
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_MSEC)), _axQueue, ^{
-                if (!_activeWindow || snap_window_id(_activeWindow) != wid) return;
-                snap_rect settled;
-                snap_apply_result res = snap_window_apply_frame(_activeWindow, target, &settled);
-                if (res == SNAP_APPLY_OK || res == SNAP_APPLY_CLAMPED) {
-                    [self recordUndoOnAxQueue:_activeWindow originalFrame:preDragFrame];
+            /* Take the window now, in queue order, so a press that arrives
+             * before the delayed apply (and resets _activeWindow) cannot drop
+             * the snap; then apply once the native drag has ended. */
+            dispatch_async(_axQueue, ^{
+                snap_window_ref *ref = NULL;
+                if (_activeWindow && snap_window_id(_activeWindow) == wid) {
+                    ref = snap_window_retain(_activeWindow);
                 }
-                snap_window_release(_activeWindow);
-                _activeWindow = NULL;
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [self rebuildMenu];
-                    if (res == SNAP_APPLY_CLAMPED) {
-                        [self showToastMsg:wada_tr("Window could only be partly arranged (clamped by app).")];
-                    } else if (res == SNAP_APPLY_FAILED) {
-                        [self showToastMsg:wada_tr("Window arrangement failed and could not be fully restored.")];
+                if (_activeWindow) {
+                    snap_window_release(_activeWindow);
+                    _activeWindow = NULL;
+                }
+                if (!ref) return;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_MSEC)), _axQueue, ^{
+                    snap_rect settled;
+                    snap_apply_result res = snap_window_apply_frame(ref, target, &settled);
+                    if (res == SNAP_APPLY_OK || res == SNAP_APPLY_CLAMPED) {
+                        [self recordUndoOnAxQueue:ref originalFrame:preDragFrame];
                     }
+                    snap_window_release(ref);
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [self rebuildMenu];
+                        if (res == SNAP_APPLY_CLAMPED) {
+                            [self showToastMsg:wada_tr("Window could only be partly arranged (clamped by app).")];
+                        } else if (res == SNAP_APPLY_FAILED) {
+                            [self showToastMsg:wada_tr("Window arrangement failed and could not be fully restored.")];
+                        }
+                    });
                 });
             });
         } else {
@@ -823,14 +850,15 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
     int idx = snap_layout_find(&next, newId);
     if (idx < 0) return NO;
 
-    /* Automatically add the new custom layout to the tray in the same atomic transaction. */
+    /* Add the new layout to the tray in the same transaction while the tray has
+     * a visible slot for it; past that it would never show during a drag. */
     snap_tray_config nextTray = _snapshot.tray;
     bool updateTray = false;
-    if (nextTray.stack_count < SNAP_MAX_STACKS) {
+    if (nextTray.stack_count < SNAP_TRAY_MAX_VISIBLE) {
         snap_tray_stack *st = &nextTray.stacks[nextTray.stack_count++];
         st->count = 1;
         snprintf(st->layout_ids[0], SNAP_MAX_ID_BYTES, "%s", newId);
-        if (nextTray.visible_stacks < nextTray.stack_count && nextTray.stack_count <= 8) {
+        if (nextTray.visible_stacks < nextTray.stack_count) {
             nextTray.visible_stacks = nextTray.stack_count;
         }
         if (snap_tray_config_validate(&nextTray, &next, NULL) == WADA_OK) {
@@ -934,8 +962,18 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
         [alert addButtonWithTitle:[NSString stringWithUTF8String:wada_tr("Cancel")]];
         if ([alert runModal] == NSAlertFirstButtonReturn) {
             if (snap_storage_import_config(_storage, path, &err) == WADA_OK) {
-                snap_storage_load_snapshot(_storage, &_snapshot, NULL);
-                [self showToastMsg:wada_tr("Imported configuration.")];
+                /* The drag holds tray geometry built from the old layouts. */
+                [self cancelActiveDrag];
+                if ([self reloadSnapshot:&err]) {
+                    [_overlay setLightTheme:_snapshot.prefs.light_theme];
+                    [self syncEventMonitor];
+                    [self syncHotkeys];
+                    [self rebuildMenu];
+                    if (_trayPreviewVisible) [self updateTrayPreview];
+                    [self showToastMsg:wada_tr("Imported configuration.")];
+                } else {
+                    [self showToastMsg:wada_err_msg(&err)];
+                }
             } else {
                 [self showToastMsg:wada_err_msg(&err)];
             }

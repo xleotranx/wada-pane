@@ -825,10 +825,13 @@ static wada_status parse_interchange_file(const char *path,
 wada_status snap_storage_preview_import(const char *path, snap_import_preview *out, wada_err *err) {
     if (!out) return wada_err_set(err, WADA_ERR_INVALID, "preview_import args");
     memset(out, 0, sizeof *out);
-    snap_layout_set layouts;
+    /* A layout set is ~1.5 MB: heap, not stack. */
+    snap_layout_set *layouts = (snap_layout_set *)calloc(1, sizeof *layouts);
+    if (!layouts) return wada_err_set(err, WADA_ERR_NOMEM, "preview_import");
     snap_tray_config tray;
     int custom_count = 0;
-    wada_status rc = parse_interchange_file(path, &layouts, &tray, &custom_count, err);
+    wada_status rc = parse_interchange_file(path, layouts, &tray, &custom_count, err);
+    free(layouts);
     if (rc != WADA_OK) return rc;
     out->custom_layout_count = custom_count;
     out->stack_count = tray.stack_count;
@@ -839,23 +842,31 @@ wada_status snap_storage_preview_import(const char *path, snap_import_preview *o
 
 wada_status snap_storage_export_config(snap_storage *st, const char *path, wada_err *err) {
     if (!st || !path || !path[0]) return wada_err_set(err, WADA_ERR_INVALID, "export_config args");
-    snap_storage_snapshot snap;
-    wada_status rc = snap_storage_load_snapshot(st, &snap, err);
-    if (rc != WADA_OK) return rc;
+    /* A snapshot is ~7.4 MB: on the main thread's 8 MB stack it would leave
+     * almost no headroom, so it lives on the heap. */
+    snap_storage_snapshot *snap = (snap_storage_snapshot *)calloc(1, sizeof *snap);
+    if (!snap) return wada_err_set(err, WADA_ERR_NOMEM, "export_config");
+    wada_status rc = snap_storage_load_snapshot(st, snap, err);
+    if (rc != WADA_OK) {
+        free(snap);
+        return rc;
+    }
 
     @autoreleasepool {
         NSMutableArray *custom = [NSMutableArray array];
-        for (int i = 0; i < snap.layouts.count; i++) {
-            if (!snap.layouts.items[i].builtin) {
-                [custom addObject:encode_layout_dict(&snap.layouts.items[i])];
+        for (int i = 0; i < snap->layouts.count; i++) {
+            if (!snap->layouts.items[i].builtin) {
+                [custom addObject:encode_layout_dict(&snap->layouts.items[i])];
             }
         }
         NSDictionary *doc = @{
             @"format": @SNAP_CONFIG_FORMAT_ID,
             @"version": @(SNAP_CONFIG_FORMAT_VERSION),
             @"layouts": custom,
-            @"tray": encode_tray_dict(&snap.tray)
+            @"tray": encode_tray_dict(&snap->tray)
         };
+        free(snap);
+        snap = NULL;
         NSData *data = json_bytes(doc, true, err);
         if (!data) return WADA_ERR_INVALID;
         NSError *nsErr = nil;
@@ -871,11 +882,16 @@ wada_status snap_storage_export_config(snap_storage *st, const char *path, wada_
 wada_status snap_storage_import_config(snap_storage *st, const char *path, wada_err *err) {
     if (!st || !path || !path[0]) return wada_err_set(err, WADA_ERR_INVALID, "import_config args");
 
-    snap_layout_set new_layouts;
+    /* ~1.5 MB: heap, not stack. The block below captures the pointer. */
+    snap_layout_set *new_layouts = (snap_layout_set *)calloc(1, sizeof *new_layouts);
+    if (!new_layouts) return wada_err_set(err, WADA_ERR_NOMEM, "import_config");
     snap_tray_config new_tray;
     int custom_count = 0;
-    wada_status vrc = parse_interchange_file(path, &new_layouts, &new_tray, &custom_count, err);
-    if (vrc != WADA_OK) return vrc;
+    wada_status vrc = parse_interchange_file(path, new_layouts, &new_tray, &custom_count, err);
+    if (vrc != WADA_OK) {
+        free(new_layouts);
+        return vrc;
+    }
 
     __block wada_status rc = WADA_OK;
     __block wada_err local_err;
@@ -908,16 +924,16 @@ wada_status snap_storage_import_config(snap_storage *st, const char *path, wada_
             }
 
             /* Insert validated custom layouts. */
-            for (int i = 0; i < new_layouts.count; i++) {
-                if (new_layouts.items[i].builtin) continue;
-                NSData *ldata = json_bytes(encode_layout_dict(&new_layouts.items[i]), false, &local_err);
+            for (int i = 0; i < new_layouts->count; i++) {
+                if (new_layouts->items[i].builtin) continue;
+                NSData *ldata = json_bytes(encode_layout_dict(&new_layouts->items[i]), false, &local_err);
                 if (!ldata) {
                     st->ops->rollback(txn);
                     rc = WADA_ERR_INVALID;
                     return;
                 }
                 char key[128];
-                snprintf(key, sizeof key, "snap/layout/%s", new_layouts.items[i].id);
+                snprintf(key, sizeof key, "snap/layout/%s", new_layouts->items[i].id);
                 rc = st->ops->put(txn, slice_from_str(key), slice_from_data(ldata), &local_err);
                 if (rc != WADA_OK) {
                     st->ops->rollback(txn);
@@ -941,6 +957,7 @@ wada_status snap_storage_import_config(snap_storage *st, const char *path, wada_
             rc = st->ops->commit(txn, &local_err);
         }
     });
+    free(new_layouts);
 
     if (rc != WADA_OK && err) *err = local_err;
     return rc;

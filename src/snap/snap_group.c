@@ -461,7 +461,11 @@ void snap_group_plan_restore(const snap_group *group,
         }
     }
 
-    /* Pass 2: unique exact salted title hash match. */
+    /* Pass 2: unique exact salted title hash match. Duplicates are counted
+     * against the entries still open when this pass began, so marking one
+     * twin ambiguous cannot make the other look unique. */
+    bool open_at_pass2[SNAP_MAX_GROUP_WINDOWS];
+    for (int i = 0; i < group->window_count; i++) open_at_pass2[i] = !resolved[i];
     for (int i = 0; i < group->window_count; i++) {
         if (resolved[i]) continue;
         const snap_group_entry *e = &group->windows[i];
@@ -469,7 +473,7 @@ void snap_group_plan_restore(const snap_group *group,
 
         int saved_same = 0;
         for (int s = 0; s < group->window_count; s++) {
-            if (!resolved[s] &&
+            if (open_at_pass2[s] &&
                 strcmp(group->windows[s].bundle_id, e->bundle_id) == 0 &&
                 strcmp(group->windows[s].title_hash, e->title_hash) == 0) {
                 saved_same++;

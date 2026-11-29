@@ -63,6 +63,8 @@ static const wada_i18n_pair k_snap_strings[] = {
     {"Custom Layout", "Bố cục tùy chỉnh"},
     {"Remove from tray", "Gỡ khỏi khay"},
     {"Your tray is empty", "Khay của bạn đang trống"},
+    {"Your tray holds up to %d layouts. Remove one to add another.",
+     "Khay chứa tối đa %d bố cục. Gỡ một bố cục để thêm bố cục khác."},
     {"Add a layout and it appears while you drag a window.", "Thêm bố cục để nó xuất hiện khi bạn kéo cửa sổ."},
     {"Drag a zone to move it, or its corner to resize it.", "Kéo vùng để di chuyển, hoặc kéo góc để đổi cỡ."},
     {"Delete zone", "Xóa vùng"},

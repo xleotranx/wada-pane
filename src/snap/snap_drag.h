@@ -74,6 +74,11 @@ typedef struct snap_drag_state {
     int dwell_stack;
     int dwell_slot;
     uint64_t dwell_start_ms;
+
+    /* Stack whose rear tabs just promoted a layout (-1 = none). Its tabs
+     * re-arm only after the pointer leaves them, so the demoted layout's tab
+     * landing under the cursor cannot swap the layouts straight back. */
+    int dwell_block_stack;
 } snap_drag_state;
 
 void snap_drag_init(snap_drag_state *sm, const snap_drag_config *cfg);

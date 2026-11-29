@@ -239,12 +239,57 @@ static void test_tray_reveals_near_top_only(void) {
     assert(!sm.tray_revealed);
 }
 
+/* After a rear tab promotes its layout, the demoted layout's tab sits under
+ * the pointer. Small moves there must not start a new dwell and swap the two
+ * back; leaving the tabs and returning does. */
+static void test_dwell_does_not_flip_back(void) {
+    snap_display displays[2];
+    snap_layout_set layouts;
+    snap_tray_config tray;
+    make_env(displays, &layouts, &tray);
+
+    snap_drag_state sm;
+    snap_drag_init(&sm, NULL);
+    assert(snap_drag_mouse_down(&sm, 1000, (snap_point){300, 210}, true, 5, (snap_rect){200, 200, 600, 400}, 1));
+    uint64_t gen = sm.generation;
+    snap_drag_mouse_move(&sm, 1020, (snap_point){320, 220}, displays, 2, &layouts, &tray);
+    assert(snap_drag_window_sample(&sm, 1025, gen, 5, true, (snap_rect){220, 210, 600, 400},
+                                   displays, 2, &layouts, &tray));
+    assert(snap_drag_overlay_visible(&sm));
+
+    snap_rect tab = sm.tray_geom.rears[0].rect;
+    snap_point on_tab = {tab.x + tab.w * 0.5, tab.y + tab.h * 0.5};
+    snap_point on_tab2 = {on_tab.x + 1.0, on_tab.y};
+    snap_drag_mouse_move(&sm, 1100, on_tab, displays, 2, &layouts, &tray);
+    assert(snap_drag_tick(&sm, 1600, displays, 2, &layouts, &tray));
+    assert(sm.front_overrides[0] == 1);
+
+    /* Jiggle on the (now demoted) tab well past the dwell time: no swap back */
+    snap_drag_mouse_move(&sm, 1650, on_tab2, displays, 2, &layouts, &tray);
+    assert(!sm.dwell_active);
+    snap_drag_mouse_move(&sm, 1700, on_tab, displays, 2, &layouts, &tray);
+    assert(!snap_drag_tick(&sm, 2400, displays, 2, &layouts, &tray));
+    assert(sm.front_overrides[0] == 1);
+
+    /* Leave the tabs, come back: the dwell works again */
+    const snap_tray_zone_tile *t = &sm.tray_geom.tiles[0];
+    snap_drag_mouse_move(&sm, 2500, (snap_point){t->tile_rect.x + 2.0, t->tile_rect.y + 2.0},
+                         displays, 2, &layouts, &tray);
+    tab = sm.tray_geom.rears[0].rect;
+    on_tab = (snap_point){tab.x + tab.w * 0.5, tab.y + tab.h * 0.5};
+    snap_drag_mouse_move(&sm, 2600, on_tab, displays, 2, &layouts, &tray);
+    assert(sm.dwell_active);
+    assert(snap_drag_tick(&sm, 3200, displays, 2, &layouts, &tray));
+    assert(sm.front_overrides[0] == 0);
+}
+
 int main(void) {
     test_content_drag_and_resize_gated();
     test_tray_reveals_near_top_only();
     test_valid_drag_display_crossing_and_dwell();
     test_timeout_cancellation();
     test_release_outside_and_mismatch_rejected();
+    test_dwell_does_not_flip_back();
     printf("snap_drag_tests: OK\n");
     return 0;
 }

@@ -167,8 +167,13 @@ static bool save_or_banner(snap_settings_ui_state *s, const snap_layout *lay) {
     return false;
 }
 
-/* Duplicate the split built-in (which also puts the copy in the tray), reshape
- * it, and open it. One click, one new layout. */
+static void tray_full_banner(snap_settings_ui_state *s) {
+    wada_trf(s->error_banner, sizeof s->error_banner,
+             "Your tray holds up to %d layouts. Remove one to add another.", SNAP_TRAY_MAX_VISIBLE);
+}
+
+/* Duplicate the split built-in (which also puts the copy in the tray while it
+ * has room), reshape it, and open it. One click, one new layout. */
 static bool create_layout(snap_settings_ui_state *s, int tpl) {
     wada_err err;
     wada_err_clear(&err);
@@ -776,11 +781,16 @@ static void compose_snapping(cui_ctx *ui, snap_settings_ui_state *s, const snap_
     }
 
     if (pending_template >= 0) {
-        create_layout(s, pending_template);
+        bool tray_full = s->tray_count >= SNAP_TRAY_MAX_VISIBLE;
+        /* A full tray still gets the new layout; it just waits outside it. */
+        if (create_layout(s, pending_template) && tray_full) tray_full_banner(s);
         return;
     }
     if (pending_add[0]) {
-        if (s->tray_count < SNAP_MAX_STACKS && !tray_has_id(s, pending_add)) {
+        /* The drag tray draws at most SNAP_TRAY_MAX_VISIBLE cards; a longer
+         * list would hold layouts that never appear while dragging. */
+        bool tray_full = s->tray_count >= SNAP_TRAY_MAX_VISIBLE;
+        if (!tray_full && !tray_has_id(s, pending_add)) {
             snprintf(s->tray_ids[s->tray_count], SNAP_MAX_ID_BYTES, "%s", pending_add);
             s->tray_count++;
             for (int i = 0; i < s->tray_count; i++) s->tray_order[i] = i;
@@ -788,6 +798,7 @@ static void compose_snapping(cui_ctx *ui, snap_settings_ui_state *s, const snap_
         }
         int li = snap_layout_find(&snap->layouts, pending_add);
         if (li >= 0) open_editor(s, &snap->layouts.items[li]);
+        if (tray_full) tray_full_banner(s);
     }
     if (pending_remove[0]) {
         int out = 0;

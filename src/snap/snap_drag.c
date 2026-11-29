@@ -29,6 +29,7 @@ static void clear_dwell(snap_drag_state *sm) {
 
 static void clear_hover(snap_drag_state *sm) {
     clear_dwell(sm);
+    sm->dwell_block_stack = -1;
     memset(&sm->current_hit, 0, sizeof sm->current_hit);
 }
 
@@ -72,6 +73,7 @@ void snap_drag_init(snap_drag_state *sm, const snap_drag_config *cfg) {
         sm->cfg.size_tolerance_pt = SNAP_DRAG_DEFAULT_SIZE_TOLERANCE_PT;
         sm->cfg.timeout_ms = SNAP_DRAG_DEFAULT_TIMEOUT_MS;
     }
+    clear_hover(sm);
     reset_overrides(sm);
 }
 
@@ -200,7 +202,13 @@ bool snap_drag_mouse_move(snap_drag_state *sm,
         changed = true;
     }
 
-    if (next_hit.kind == SNAP_HIT_REAR_LAYOUT) {
+    bool on_blocked_tabs = (next_hit.kind == SNAP_HIT_REAR_LAYOUT &&
+                            next_hit.stack_index == sm->dwell_block_stack);
+    if (!on_blocked_tabs) sm->dwell_block_stack = -1;
+
+    if (on_blocked_tabs) {
+        clear_dwell(sm);
+    } else if (next_hit.kind == SNAP_HIT_REAR_LAYOUT) {
         if (!sm->dwell_active ||
             sm->dwell_stack != next_hit.stack_index ||
             sm->dwell_slot != next_hit.slot_index) {
@@ -232,10 +240,12 @@ bool snap_drag_tick(snap_drag_state *sm,
     if (sm->phase == SNAP_DRAG_CONFIRMED && sm->dwell_active && tray_cfg) {
         uint64_t dwell = (uint64_t)(tray_cfg->dwell_ms > 0 ? tray_cfg->dwell_ms : 500);
         if (now_ms >= sm->dwell_start_ms && (now_ms - sm->dwell_start_ms) >= dwell) {
-            if (sm->dwell_stack >= 0 && sm->dwell_stack < SNAP_MAX_STACKS) {
-                sm->front_overrides[sm->dwell_stack] = sm->dwell_slot;
+            int promoted_stack = sm->dwell_stack;
+            if (promoted_stack >= 0 && promoted_stack < SNAP_MAX_STACKS) {
+                sm->front_overrides[promoted_stack] = sm->dwell_slot;
             }
             clear_dwell(sm);
+            sm->dwell_block_stack = promoted_stack;
 
             const snap_display *disp = snap_display_at_point(displays, display_count, sm->last_pt);
             if (disp && sm->tray_revealed) {

@@ -208,8 +208,40 @@ static void test_workspace_auto_launch_planning(void) {
     assert(snap_group_remove_entry(&grp, 1) == false);
 }
 
+/* Two saved windows that share an app and title can't be told apart: both
+ * must be skipped, whichever comes first. */
+static void test_duplicate_titles_are_ambiguous_both_ways(void) {
+    snap_display disp[1] = {
+        {1, {0, 0, 1440, 900}, {0, 25, 1440, 825}, 2.0, true, "disp-primary"}
+    };
+    const char *salt = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    char h_zsh[SNAP_TITLE_HASH_CAP];
+    snap_title_digest(salt, "zsh", h_zsh);
+
+    snap_live_window saved[2];
+    memset(saved, 0, sizeof saved);
+    for (int i = 0; i < 2; i++) {
+        saved[i] = (snap_live_window){
+            .live_id = (uint64_t)(10 + i), .bundle_id = "com.apple.Terminal", .role = "AXWindow",
+            .frame = {i * 720.0, 25, 720, 825}, .display_id = 1, .eligible = true
+        };
+        snprintf(saved[i].title_hash, sizeof saved[i].title_hash, "%s", h_zsh);
+    }
+    snap_group grp;
+    assert(snap_group_capture("g3", "Shells", saved, 2, disp, 1, &grp, NULL) == 2);
+
+    snap_live_window live = saved[0];
+    live.live_id = 300;
+    snap_restore_plan plan;
+    snap_group_plan_restore(&grp, &live, 1, disp, 1, &plan);
+    assert(plan.matched_count == 0);
+    assert(plan.items[0].kind == SNAP_RESTORE_SKIPPED_AMBIGUOUS);
+    assert(plan.items[1].kind == SNAP_RESTORE_SKIPPED_AMBIGUOUS);
+}
+
 int main(void) {
     test_same_app_restore_and_release_gate();
+    test_duplicate_titles_are_ambiguous_both_ways();
     test_display_fallback_and_single_window();
     test_onscreen_window_correlation();
     test_workspace_auto_launch_planning();

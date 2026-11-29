@@ -72,7 +72,7 @@ typedef struct snap_restore_session {
     int failed_count;
     int slot_count;
     snap_launch_slot slots[SNAP_MAX_GROUP_WINDOWS];
-    uint64_t known_ids[256];
+    uint64_t known_ids[SNAP_INVENTORY_MAX];
     int known_count;
 } snap_restore_session;
 
@@ -393,6 +393,30 @@ static void refresh_overlay_for_drag(snap_agent *ag) {
     }
 }
 
+/* Applies the snap a drop scheduled (normally from TIMER_APPLY_SNAP, 25 ms
+ * after release so the native drag has ended). Also called early when the
+ * next press arrives first, so a quick click cannot throw the snap away. */
+static void apply_pending_snap(snap_agent *ag) {
+    if (ag->hwnd) KillTimer(ag->hwnd, TIMER_APPLY_SNAP);
+    if (!ag->has_pending_snap || !ag->pending_snap_win) {
+        ag->has_pending_snap = false;
+        return;
+    }
+    snap_rect settled;
+    snap_apply_result res = snap_window_apply_frame(ag->pending_snap_win, ag->pending_snap_target, &settled);
+    if (res == SNAP_APPLY_OK || res == SNAP_APPLY_CLAMPED) {
+        record_undo(ag, ag->pending_snap_win, ag->pending_snap_pre_frame);
+    }
+    snap_window_release(ag->pending_snap_win);
+    ag->pending_snap_win = NULL;
+    ag->has_pending_snap = false;
+    if (res == SNAP_APPLY_CLAMPED) {
+        agent_show_toast(ag, wada_tr("Window could only be partly arranged (clamped by app)."));
+    } else if (res == SNAP_APPLY_FAILED) {
+        agent_show_toast(ag, wada_tr("Window arrangement failed and could not be fully restored."));
+    }
+}
+
 static void cancel_active_drag(snap_agent *ag) {
     snap_drag_cancel(&ag->drag);
     ensure_tick_timer(ag, false);
@@ -437,6 +461,7 @@ static void agent_input_cb(snap_input_event_kind kind, snap_point pt, uint64_t t
     if (!ag || ag->snapshot.prefs.paused) return;
 
     if (kind == SNAP_INPUT_MOUSE_DOWN) {
+        apply_pending_snap(ag);
         cancel_active_drag(ag);
         ag->display_count = snap_displays_query(ag->displays);
         snap_rect frame;
@@ -572,7 +597,7 @@ static bool known_ids_contains(const snap_restore_session *rs, uint64_t id) {
 }
 
 static void known_ids_add(snap_restore_session *rs, uint64_t id) {
-    if (id != 0 && rs->known_count < 256 && !known_ids_contains(rs, id)) {
+    if (id != 0 && rs->known_count < SNAP_INVENTORY_MAX && !known_ids_contains(rs, id)) {
         rs->known_ids[rs->known_count++] = id;
     }
 }
@@ -609,7 +634,7 @@ static void workspace_restore_tick(snap_agent *ag) {
     ag->display_count = snap_displays_query(ag->displays);
     snap_inventory *inv = (snap_inventory *)calloc(1, sizeof *inv);
     if (!inv) return;
-    snap_inventory_capture(ag->snapshot.group_salt, ag->displays, ag->display_count, inv);
+    snap_inventory_capture_ex(ag->snapshot.group_salt, ag->displays, ag->display_count, true, inv);
 
     for (int i = 0; i < ag->restore.slot_count; i++) {
         snap_launch_slot *sl = &ag->restore.slots[i];
@@ -897,7 +922,9 @@ bool snap_agent_restore_workspace(snap_agent *ag, const char *group_id) {
         return false;
     }
 
-    snap_inventory_capture(ag->snapshot.group_salt, ag->displays, ag->display_count, inv);
+    /* Minimized windows count as open: restore un-minimizes and moves them
+     * rather than launching a second copy of the app. */
+    snap_inventory_capture_ex(ag->snapshot.group_salt, ag->displays, ag->display_count, true, inv);
     snap_group_plan_restore(grp, inv->windows, inv->count, ag->displays, ag->display_count, plan);
 
     snprintf(ag->restore.workspace_name, sizeof ag->restore.workspace_name, "%s", grp->name);
@@ -1156,23 +1183,7 @@ static LRESULT CALLBACK agent_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
                 return 0;
             }
             if (wp == TIMER_APPLY_SNAP) {
-                KillTimer(hwnd, TIMER_APPLY_SNAP);
-                if (ag->has_pending_snap && ag->pending_snap_win) {
-                    snap_rect settled;
-                    snap_apply_result res = snap_window_apply_frame(ag->pending_snap_win,
-                                                                    ag->pending_snap_target, &settled);
-                    if (res == SNAP_APPLY_OK || res == SNAP_APPLY_CLAMPED) {
-                        record_undo(ag, ag->pending_snap_win, ag->pending_snap_pre_frame);
-                    }
-                    snap_window_release(ag->pending_snap_win);
-                    ag->pending_snap_win = NULL;
-                    ag->has_pending_snap = false;
-                    if (res == SNAP_APPLY_CLAMPED) {
-                        agent_show_toast(ag, wada_tr("Window could only be partly arranged (clamped by app)."));
-                    } else if (res == SNAP_APPLY_FAILED) {
-                        agent_show_toast(ag, wada_tr("Window arrangement failed and could not be fully restored."));
-                    }
-                }
+                apply_pending_snap(ag);
                 return 0;
             }
             if (wp == TIMER_WORKSPACE_RESTORE) {
@@ -1289,19 +1300,27 @@ bool snap_agent_duplicate_layout(snap_agent *ag, const char *src_id, const char 
     int idx = snap_layout_find(next_layouts, new_id);
     if (idx < 0) { free(next_layouts); return false; }
 
+    /* Add the new layout to the tray while the tray has a visible slot for it,
+     * and widen the visible count so the drag overlay actually draws it. */
     snap_tray_config next_tray = ag->snapshot.tray;
-    if (next_tray.stack_count < SNAP_MAX_STACKS) {
+    bool update_tray = false;
+    if (next_tray.stack_count < SNAP_TRAY_MAX_VISIBLE) {
         next_tray.stacks[next_tray.stack_count].count = 1;
         snprintf(next_tray.stacks[next_tray.stack_count].layout_ids[0], SNAP_MAX_ID_BYTES, "%s", new_id);
         next_tray.stack_count++;
+        if (next_tray.visible_stacks < next_tray.stack_count) {
+            next_tray.visible_stacks = next_tray.stack_count;
+        }
+        update_tray = (snap_tray_config_validate(&next_tray, next_layouts, NULL) == WADA_OK);
     }
     if (ag->storage &&
-        snap_storage_save_layout_and_tray(ag->storage, &next_layouts->items[idx], &next_tray, err) != WADA_OK) {
+        snap_storage_save_layout_and_tray(ag->storage, &next_layouts->items[idx],
+                                          update_tray ? &next_tray : NULL, err) != WADA_OK) {
         free(next_layouts);
         return false;
     }
     ag->snapshot.layouts = *next_layouts;
-    ag->snapshot.tray = next_tray;
+    if (update_tray) ag->snapshot.tray = next_tray;
     free(next_layouts);
     snap_settings_reload(ag->settings);
     return true;
@@ -1335,6 +1354,26 @@ bool snap_agent_save_tray_config(snap_agent *ag, const snap_tray_config *tray, w
     ag->snapshot.tray = *tray;
     snap_settings_reload(ag->settings);
     return true;
+}
+
+/* Loads storage into a scratch snapshot and only replaces the live one when
+ * the whole load succeeds, so a failed read never wipes in-memory state.
+ * Appearance and language always come from the system, not from storage. */
+static bool reload_snapshot(snap_agent *ag, wada_err *err) {
+    if (!ag || !ag->storage) return false;
+    snap_storage_snapshot *fresh = (snap_storage_snapshot *)calloc(1, sizeof *fresh);
+    if (!fresh) {
+        wada_err_set(err, WADA_ERR_NOMEM, "reload snapshot");
+        return false;
+    }
+    bool ok = snap_storage_load_snapshot(ag->storage, fresh, err) == WADA_OK;
+    if (ok) {
+        fresh->prefs.light_theme = win32_system_prefers_light();
+        win32_system_lang(fresh->prefs.lang, sizeof fresh->prefs.lang);
+        ag->snapshot = *fresh;
+    }
+    free(fresh);
+    return ok;
 }
 
 static void do_export_config_interactive(snap_agent *ag) {
@@ -1396,9 +1435,10 @@ static void do_import_config_interactive(snap_agent *ag) {
     if (MessageBoxW(owner, wbody, wtitle, MB_OKCANCEL | MB_ICONQUESTION) != IDOK) return;
 
     if (snap_storage_import_config(ag->storage, utf8, &err) == WADA_OK) {
-        if (snap_storage_load_snapshot(ag->storage, &ag->snapshot, &err) == WADA_OK) {
-            ag->snapshot.prefs.light_theme = win32_system_prefers_light();
-            win32_system_lang(ag->snapshot.prefs.lang, sizeof ag->snapshot.prefs.lang);
+        /* The drag holds tray geometry built from the old layouts. */
+        cancel_active_drag(ag);
+        if (reload_snapshot(ag, &err)) {
+            snap_overlay_set_light_theme(ag->overlay, ag->snapshot.prefs.light_theme);
             sync_input(ag);
             sync_hotkeys(ag);
             update_tray_icon(ag);
@@ -1457,7 +1497,8 @@ int snap_agent_run(void) {
         return 0;
     }
     if (ag->storage) {
-        if (snap_storage_load_snapshot(ag->storage, &ag->snapshot, &err) != WADA_OK) {
+        if (!reload_snapshot(ag, &err)) {
+            /* Keep the defaults above; just stay paused until storage works. */
             ag->snapshot.prefs.paused = true;
             snprintf(ag->last_status, sizeof ag->last_status, "Storage load error: %s", wada_err_msg(&err));
         }
