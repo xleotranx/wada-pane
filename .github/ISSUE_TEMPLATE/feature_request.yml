@@ -29,8 +29,8 @@ body:
       label: Platform
       multiple: true
       options:
-        - macOS
         - Windows
+        - macOS (in development)
 
   - type: textarea
     id: alternatives

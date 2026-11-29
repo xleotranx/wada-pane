@@ -3,22 +3,11 @@
 Notable changes, newest first. Wada Snap is pre-1.0, so a minor release may
 still remove or reshape behaviour.
 
-## [0.3.0] - 2026-11-30
+## [Unreleased]
 
-First public release, and the first native Windows build. The shared platform
-now lives in the `wada-c` submodule instead of being vendored in this
-repository.
-
-### Added
-- **Native Windows app** (Windows 10/11, x64): the same drag-to-snap tray, layout
-  editor, keyboard shortcuts, undo, and JSON transfer as macOS, in a single
-  portable executable with no installer and no permissions to grant. It follows
-  the system light/dark theme and the system language (English or Tiếng Việt),
-  and adds **Workspaces**: save the current arrangement of windows, restore it
-  later, and optionally relaunch the apps that were closed.
-- `--preview-tray` on both platforms: the drag tray on screen without a drag,
-  following the mouse for hover and the drop target. No permissions needed, so
-  a fresh unsigned build can be checked straight away.
+The macOS app is in development and is not part of the current release. The
+first macOS build will be announced on the releases page; the changes below are
+already in the source and apply to it.
 
 ### Changed
 - Settings is one window: the tray is a list on the left and the selected
@@ -42,12 +31,10 @@ repository.
   draws one. A hovered (or selected) zone shows a × at its top-right that
   removes it, replacing the separate Delete zone button. The editor's cursor
   no longer flickers between hand and arrow over zone edges.
-- Light/dark and English/Tiếng Việt follow the system on both platforms. The
-  Theme and Language settings are gone; on macOS, pick a per-app language in
-  System Settings if needed.
-- The macOS menu bar is Undo Last Snap, Pause Snapping, Settings…, Quit.
-  Settings… opens General while a permission is missing. On Windows the tray
-  menu adds Workspaces beside the same actions.
+- Light/dark and English/Tiếng Việt follow macOS. The Theme and Language
+  settings are gone; pick a per-app language in System Settings if needed.
+- The menu bar is Undo Last Snap, Pause Snapping, Settings…, Quit. Settings…
+  opens General while a permission is missing.
 - Click a tray row to edit it. The pencil button and the zone count under each
   name are gone, and the remove button stays quiet until the row is hovered.
 - Shortcut labels are short (Fill, Halves, Center, Next Display, Undo) under a
@@ -55,14 +42,10 @@ repository.
   foot of General instead of an Advanced section.
 - The drag tray draws zones straight on the glass: no box around each layout,
   and idle zones read as available instead of disabled.
-- The shared platform (core, SQLite provider, i18n, instance lock, vendored CUI)
-  moved to the [wada-c](https://github.com/xleotranx/wada-c) submodule. A build
-  needs `git submodule update --init --recursive` once, or
-  `-DWADA_C_DIR=<path>`.
 
 ### Removed
-- Window Groups are no longer in the macOS menu bar (Windows has them as
-  Workspaces). Saved groups stay in the database untouched.
+- Window Groups (Save, Restore and Delete in the menu bar). Saved groups stay
+  in the database untouched.
 - The Quick Snap submenu, which repeated the keyboard shortcuts.
 - The Permissions… menu item; Settings… covers it.
 - 86 unused translation strings left over from removed features.
@@ -70,6 +53,31 @@ repository.
 ### Fixed
 - The tray and toasts had square bottom corners and a rectangular shadow under
   a rounded top. Both are now rounded all the way round.
+
+## [0.3.0] - 2026-11-30
+
+First public release: **Windows only**. The macOS app is in development and is
+not part of this release. The shared platform now lives in the `wada-c`
+submodule instead of being vendored in this repository.
+
+### Added
+- **Native Windows app** (Windows 10/11, x64): a drag-to-snap tray, screen-shaped
+  layout editor, global keyboard shortcuts, undo, and JSON transfer, in a single
+  portable executable with no installer and no permissions to grant. It follows
+  the system light/dark theme and the system language (English or Tiếng Việt),
+  and adds **Workspaces**: save the current arrangement of windows, restore it
+  later, and optionally relaunch the apps that were closed.
+- `--preview-tray`: the drag tray on screen without a drag, following the mouse
+  for hover and the drop target. No permissions needed, so a fresh unsigned
+  build can be checked straight away.
+
+### Changed
+- The shared platform (core, SQLite provider, i18n, instance lock, vendored CUI)
+  moved to the [wada-c](https://github.com/xleotranx/wada-c) submodule. A build
+  needs `git submodule update --init --recursive` once, or
+  `-DWADA_C_DIR=<path>`.
+
+### Fixed
 - The tray now stops at the eight layouts the drag overlay can draw, with a
   notice instead of layouts that never appeared.
 - Restoring a workspace no longer guesses between two windows with the same app
@@ -78,8 +86,8 @@ repository.
 - A click within 25 ms of a drop no longer cancels the pending snap.
 - After a rear layout is brought forward by hovering its tab, the two layouts no
   longer swap back and forth under the pointer.
-- Export, import, and reload on both platforms no longer risk the stack or wipe
-  live settings when a read fails.
+- Export, import, and reload no longer risk the stack or wipe live settings when
+  a read fails.
 
 ## [0.2.0] - 2025-11-26
 

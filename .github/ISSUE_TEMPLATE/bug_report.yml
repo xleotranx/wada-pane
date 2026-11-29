@@ -22,9 +22,9 @@ body:
     attributes:
       label: Platform
       options:
-        - macOS 14+ (Apple Silicon)
         - Windows 11 (x64)
         - Windows 10 (x64)
+        - macOS (in development, built from source)
     validations:
       required: true
 
@@ -60,7 +60,7 @@ body:
     attributes:
       label: Environment
       options:
-        - label: macOS Accessibility permission is granted (Settings → Privacy & Security → Accessibility)
+        - label: macOS Accessibility permission is granted (macOS, in development)
         - label: Wada Snap is running as administrator (Windows, only if the affected window belongs to an elevated app)
         - label: I am running the latest release
 

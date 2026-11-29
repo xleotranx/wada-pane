@@ -14,33 +14,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  macos:
-    name: macOS (arm64)
-    runs-on: macos-latest
-    steps:
-      - name: Check out (with submodules)
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
-
-      - name: Configure
-        run: >
-          cmake -S . -B build/ci
-          -DWADA_BUILD_SNAP=ON
-          -DWADA_PANE_TESTS=ON
-          -DCMAKE_BUILD_TYPE=Release
-          -DCMAKE_OSX_ARCHITECTURES=arm64
-          -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
-
-      - name: Build
-        run: cmake --build build/ci --parallel
-
-      - name: Run --doctor
-        run: '"build/ci/Wada Snap.app/Contents/MacOS/Wada Snap" --doctor'
-
-      - name: Test
-        run: ctest --test-dir build/ci --output-on-failure
-
   windows:
     name: Windows (x64, LLVM-MinGW)
     runs-on: windows-latest

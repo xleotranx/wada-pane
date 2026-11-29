@@ -4,8 +4,8 @@
 
 ## Platforms tested
 
-- [ ] macOS 14+ (Apple Silicon) — built and tests pass
-- [ ] Windows 10/11 (x64) — built and tests pass
+- [ ] Windows 10/11 (x64) — built and tests pass (required)
+- [ ] macOS — built on a Mac (optional; the macOS app is in development and not in CI)
 - [ ] Not applicable (docs/CI only)
 
 ## Tests
@@ -14,7 +14,7 @@
 
 ## Checklist
 
-- [ ] The portable core (`src/snap/`) still builds on both platforms, or the change does not touch it
+- [ ] The portable core (`src/snap/`) still builds on Windows, or the change does not touch it
 - [ ] `ctest` passes on every platform built
 - [ ] New or changed UI strings are translated in `snap_i18n.c` (English and Tiếng Việt)
 - [ ] `CHANGELOG.md` has an entry under **Unreleased** for user-visible changes

@@ -30,7 +30,7 @@ Exact configure and build commands are in the [README](README.md#build-from-sour
 
 ## Before opening a pull request
 
-1. **Build both platforms you touched.** A change in `src/snap/` (portable core) must compile and test on macOS *and* Windows; a change in `src/snap/macos/` or `src/snap/win32/` must at least build on that platform.
+1. **Build what you touched.** The released app is Windows. The macOS app remains in the repository but is not shipped yet and is not in CI, so a change under `src/snap/macos/` needs a Mac to build and cannot be verified by the runners. A change in `src/snap/` (portable core) must compile and test on Windows, and should also build on a Mac if you have one.
 2. **Run the tests.** `ctest --test-dir <build-dir> --output-on-failure` must pass on every platform you built. New portable behaviour belongs in `tests/test_snap_*.c`; storage changes belong in the platform storage tests.
 3. **Keep the build clean.** The project compiles with `-Wall -Wextra` (`/W4` on MSVC-compatible toolchains) and no warnings are acceptable in new code. Do not add dependencies: the core is C99, and third-party code belongs to the wada-c submodule.
 4. **Match the style.** C99 with 4-space indentation, `snake_case` for C functions and types, `wada_status`/`wada_err` for errors, and no Apple or Win32 types in `src/snap/` — the portable core must stay testable without a GUI framework.

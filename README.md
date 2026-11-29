@@ -1,8 +1,10 @@
 # Wada Snap
 
-A lightweight, native window-snapping utility for **macOS** and **Windows**, written in C99 and Objective-C. Drag a window to the top of the screen, drop it on a layout, and it lands exactly where you want. No account, no telemetry, nothing uploaded.
+A lightweight, native window-snapping utility for **Windows 10 and 11**, written in C99 against Win32. Drag a window to the top of the screen, drop it on a layout, and it lands exactly where you want. No account, no telemetry, nothing uploaded.
 
-Wada Snap lives in the menu bar (macOS) or notification area (Windows). It uses the platform's own window APIs — AppKit/Accessibility on macOS, Win32 on Windows — so ordinary clicks, text selection, tab dragging, and window resizes stay native.
+The macOS app is **coming soon**: the source is in this repository and builds today, but there is no released macOS build yet. Watch the [releases page](https://github.com/xleotranx/wada-pane/releases) for the announcement.
+
+Wada Snap lives in the notification area. It uses the platform's own window APIs, so ordinary clicks, text selection, tab dragging, and window resizes stay native.
 
 [![CI](https://github.com/xleotranx/wada-pane/actions/workflows/ci.yml/badge.svg)](https://github.com/xleotranx/wada-pane/actions/workflows/ci.yml)
 
@@ -12,24 +14,14 @@ Wada Snap lives in the menu bar (macOS) or notification area (Windows). It uses 
 - **Screen-Shaped Layout Editor**: Arrange zones on a canvas shaped like your display — drag a numbered zone to move it, or its lower-right corner to resize it. **Add zone** adds one, the × on a hovered zone removes it. `Tab` cycles zones, arrows move the selected zone, `Shift`+arrows resize it, `Delete` removes it. New layouts start from Full, Halves, Thirds, Main + Side, or Quarters (the **+** above the list). Built-in layouts are read-only; **Duplicate** makes an editable copy.
 - **One-Window Settings**: The layouts in your tray are listed on the left, in the order they appear while you drag; the selected one is edited right beside the list. Drag a row to reorder.
 - **Global Keyboard Shortcuts & Undo**: Snap the focused window, move it to the next display, or undo the last snap from anywhere.
-- **Local-First Storage**: Preferences, custom layouts, tray settings, and saved groups live in a local SQLite database. Export and import custom layouts and tray configuration as bounded, versioned JSON.
-- **Follows your system**: Light or dark appearance and English or Tiếng Việt follow the OS — the system appearance and the system display language. On macOS, IME input is supported through `NSTextInputClient`.
-- **Accessible Settings** (macOS): the window publishes its controls (role, name, value, state) to macOS accessibility, and activating one replays a real click, so the settings can be read and operated without a mouse.
+- **Local-First Storage**: Preferences, custom layouts, tray settings, and saved workspaces live in a local SQLite database. Export and import custom layouts and tray configuration as bounded, versioned JSON.
+- **Follows your system**: Light or dark appearance and English or Tiếng Việt follow the OS — the system appearance and the system display language.
+- **Accessible Settings** (macOS, in development): the window publishes its controls (role, name, value, state) to macOS accessibility, and activating one replays a real click, so the settings can be read and operated without a mouse.
 - **Workspaces** (Windows): save the current arrangement of windows as a named workspace and restore it later, optionally relaunching the apps that were closed.
 
 ## Install
 
-Download the latest build from **[GitHub Releases](https://github.com/xleotranx/wada-pane/releases/latest)**.
-
-### macOS
-
-Requires an Apple Silicon Mac (arm64) running macOS 14 Sonoma or later.
-
-1. Download `Wada-Snap-<version>-arm64.dmg` (or the `.zip`).
-2. Open the disk image and drag **Wada Snap** to **Applications**.
-3. Launch it, then allow **Accessibility** when macOS asks (see [Permissions](#permissions)).
-
-The current builds are unsigned, so macOS may ask you to right-click → **Open** the first time.
+Download the latest Windows build from **[GitHub Releases](https://github.com/xleotranx/wada-pane/releases/latest)**.
 
 ### Windows
 
@@ -41,9 +33,15 @@ Requires 64-bit Windows 10 or Windows 11. There is no installer: the ZIP contain
 
 Wada Snap needs no special permission on Windows. To snap windows owned by elevated ("Run as administrator") apps, start Wada Snap as administrator as well — Windows does not let a standard process move elevated windows.
 
-## Permissions
+### macOS — coming soon
 
-On macOS, Wada Snap requires **Accessibility** permission to inspect and move windows from other applications, and **Input Monitoring** if macOS restricts passive event-tap delivery.
+There is no macOS build in this release. The source in [`src/snap/macos`](src/snap/macos) builds today (see [Build from Source](#build-from-source)); the app, its installer, and the permission prompt below will ship in a future update.
+
+Once it ships, it will require an Apple Silicon Mac (arm64) running macOS 14 Sonoma or later.
+
+## macOS Permissions (for when macOS ships)
+
+The macOS build will require **Accessibility** permission to inspect and move windows from other applications, and **Input Monitoring** if macOS restricts passive event-tap delivery.
 
 1. Launch **Wada Snap** (on first launch, Settings opens automatically if permissions are not yet granted).
 2. Open **System Settings → Privacy & Security → Accessibility** and enable **Wada Snap**.
@@ -54,20 +52,22 @@ To revoke permissions at any time, toggle Wada Snap off in System Settings. Paus
 
 ## Global Keyboard Shortcuts
 
-Toggleable under **Settings → General → Keyboard Shortcuts**. On macOS the modifier is **Ctrl+Opt**; on Windows it is **Ctrl+Alt**.
+Toggleable under **Settings → General → Keyboard Shortcuts**. Windows uses **Ctrl+Alt**; the macOS build will use **Ctrl+Opt** when it ships.
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+Opt+Return` / `Ctrl+Alt+Enter` | Snap Focused Window (Fill) |
-| `Ctrl+Opt+Left` / `Right` | Snap Focused Window (Left / Right Half) |
-| `Ctrl+Opt+Up` / `Down` | Snap Focused Window (Top / Bottom Half) |
-| `Ctrl+Opt+C` / `Ctrl+Alt+C` | Center Focused Window |
-| `Ctrl+Opt+N` / `Ctrl+Alt+N` | Move Focused Window to Next Display |
-| `Ctrl+Opt+Z` / `Ctrl+Alt+Z` | Undo Last Snap |
+| `Ctrl+Alt+Enter` | Snap Focused Window (Fill) |
+| `Ctrl+Alt+Left` / `Right` | Snap Focused Window (Left / Right Half) |
+| `Ctrl+Alt+Up` / `Down` | Snap Focused Window (Top / Bottom Half) |
+| `Ctrl+Alt+C` | Center Focused Window |
+| `Ctrl+Alt+N` | Move Focused Window to Next Display |
+| `Ctrl+Alt+Z` | Undo Last Snap |
+
+When the macOS app ships, it will use `Ctrl+Opt` with the same keys.
 
 ## Build from Source
 
-Both platforms use CMake (3.16 or newer) and the shared platform in the [wada-c](https://github.com/xleotranx/wada-c) submodule:
+Windows, and the in-development macOS app, use CMake (3.16 or newer) and the shared platform in the [wada-c](https://github.com/xleotranx/wada-c) submodule:
 
 ```bash
 git clone https://github.com/xleotranx/wada-pane.git
@@ -77,9 +77,9 @@ git submodule update --init --recursive
 
 Pass `-DWADA_C_DIR=<path>` to build against a wada-c checkout from somewhere else.
 
-### macOS
+### macOS (in development)
 
-Requires Xcode Command Line Tools.
+Requires Xcode Command Line Tools. This target builds today but is not shipped yet.
 
 ```bash
 cmake -S . -B build/snap-debug \
@@ -112,12 +112,6 @@ Or use the helper script, which uses a toolchain installed under `%LOCALAPPDATA%
 
 ### Release Packaging
 
-macOS (produces `dist/Wada-Snap-<version>-arm64.zip` and `.dmg`; unsigned by default, set `SIGN_IDENTITY` and optionally `NOTARY_PROFILE` to sign and notarize):
-
-```bash
-./scripts/package-macos.sh
-```
-
 Windows (portable ZIP):
 
 ```powershell
@@ -125,13 +119,19 @@ Compress-Archive -Path "build/win-release/Wada Snap.exe","LICENSE" `
   -DestinationPath "Wada-Snap-0.3.0-win64.zip"
 ```
 
-Both are automated on tag pushes by the [release workflow](.github/workflows/release.yml).
+The Windows ZIP is built and published on tag pushes by the [release workflow](.github/workflows/release.yml).
+
+macOS packaging stays ready for when that build ships (produces `dist/Wada-Snap-<version>-arm64.zip` and `.dmg`; unsigned by default, set `SIGN_IDENTITY` and optionally `NOTARY_PROFILE` to sign and notarize):
+
+```bash
+./scripts/package-macos.sh
+```
 
 ## Data & Diagnostics
 
 Local data lives in:
 
-- macOS: `~/Library/Application Support/Wada Snap/wada.db`
+- macOS: `~/Library/Application Support/Wada Snap/wada.db` (when the macOS build ships)
 - Windows: `%LOCALAPPDATA%\Wada Snap\wada.db`
 
 Set `WADA_SNAP_DATA_DIR` to override the directory (useful for testing without touching your real database).
@@ -139,7 +139,7 @@ Set `WADA_SNAP_DATA_DIR` to override the directory (useful for testing without t
 Both builds ship two diagnostic modes:
 
 ```bash
-# macOS
+# macOS (in development)
 "./build/snap-debug/Wada Snap.app/Contents/MacOS/Wada Snap" --doctor
 "./build/snap-debug/Wada Snap.app/Contents/MacOS/Wada Snap" --preview-tray
 ```
@@ -156,8 +156,8 @@ Both builds ship two diagnostic modes:
 
 - Windows with app-enforced minimum sizes or fixed aspect ratios may settle to a clamped frame; Wada Snap shows a brief toast when a window could only be partly arranged.
 - Minimized, full-screen, sheet/dialog, and off-Space windows are excluded from snapping on macOS; cloaked (virtual-desktop-hidden) windows are excluded on Windows.
-- Unsigned builds may require right-click → **Open** (macOS) or **More info → Run anyway** (Windows) on first launch until code signing is added.
-- The macOS app is Apple Silicon only; there is no Intel or Universal build.
+- Windows builds are unsigned, so SmartScreen may ask for **More info → Run anyway** on first launch until code signing is added. macOS builds will also be unsigned when they ship.
+- When it ships, the macOS app will be Apple Silicon only; there is no Intel or Universal build planned.
 
 ## Project Structure
 

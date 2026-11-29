@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Wada Snap — Put every window in its place.</title>
-  <meta name="description" content="Wada Snap is a quiet window-snapping app for macOS and Windows. Drag a window to the top of the screen, choose a layout, and it snaps into place. Native on both platforms, local-first, and now at version 0.3.0." />
+  <meta name="description" content="Wada Snap is a quiet, native window-snapping app for Windows. Drag a window to the top of the screen, choose a layout, and it snaps into place. Local-first, version 0.3.0 — macOS is coming soon." />
   <meta property="og:title" content="Wada Snap — Put every window in its place." />
-  <meta property="og:description" content="A quiet, native window-snapping app for macOS and Windows. Drag a window to the top of the screen, pick a layout, and it lands exactly where you want. Version 0.3.0." />
+  <meta property="og:description" content="A quiet, native window-snapping app for Windows. Drag a window to the top of the screen, pick a layout, and it lands exactly where you want. Version 0.3.0; the macOS app is coming soon." />
   <meta property="og:type" content="website" />
   <meta name="color-scheme" content="light dark" />
   <script>
@@ -456,6 +456,18 @@
       background: var(--bg-elevated);
       color: var(--ink);
       box-shadow: 0 1px 3px rgba(15, 21, 35, 0.12), inset 0 0 0 1px var(--border);
+    }
+    .os-soon {
+      font-size: 9px;
+      font-weight: 700;
+      line-height: 1;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      padding: 2px 5px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--ink-muted);
     }
 
     .stage-bar-left,
@@ -1501,6 +1513,23 @@
       overflow: hidden;
       border: 1px solid var(--border);
     }
+    .kbd-desktop .win-controls { display: inline-flex; }
+    .kbd-desktop-chip {
+      position: absolute;
+      top: 10px;
+      left: 12px;
+      z-index: 3;
+      padding: 3px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.62);
+      color: var(--ink-muted);
+      font-family: var(--font-mono);
+      font-size: 10px;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    html[data-theme="dark"] .kbd-desktop-chip { background: rgba(20, 24, 33, 0.62); }
     .wada-toast {
       position: absolute;
       top: 42px;
@@ -2231,7 +2260,7 @@
       <div>
         <div class="hero-kicker">
           <span class="kicker-dot" aria-hidden="true"></span>
-          <span>For macOS + Windows · 0.3.0</span>
+          <span>For Windows · 0.3.0 · macOS coming soon</span>
         </div>
 
         <h1 class="hero-title">
@@ -2239,7 +2268,7 @@
         </h1>
 
         <p class="hero-desc">
-          Wada Snap waits in your menu bar or notification area. Drag a window to the top of the screen, choose a layout, and it lands exactly where you want — in the apps you already use. No account, no clutter, nothing new to learn.
+          Wada Snap waits in your notification area. Drag a window to the top of the screen, choose a layout, and it lands exactly where you want — in the apps you already use. A macOS version is coming soon. No account, no clutter, nothing new to learn.
         </p>
 
         <div class="hero-cta-row">
@@ -2251,8 +2280,8 @@
 
         <div class="hero-specs">
           <div class="spec-item">
-            <strong>macOS + Windows</strong>
-            <span>Native on both</span>
+            <strong>Windows 10/11</strong>
+            <span>Native Win32 app</span>
           </div>
           <div class="spec-item">
             <strong>One drag</strong>
@@ -2267,13 +2296,13 @@
 
       <!-- Live Interactive Desktop Stage: macOS and Windows chrome -->
       <div class="stage-col">
-        <div class="os-switch" role="group" aria-label="Preview operating system">
+        <div class="os-switch" role="group" aria-label="Preview the Windows interface or the upcoming macOS interface">
           <button type="button" class="os-switch-btn" data-os-choice="mac" aria-pressed="true">
             <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
               <rect x="2" y="3" width="12" height="8.5" rx="1.4" />
               <path d="M6 13.5h4" stroke-linecap="round" />
             </svg>
-            macOS
+            macOS <span class="os-soon">soon</span>
           </button>
           <button type="button" class="os-switch-btn" data-os-choice="windows" aria-pressed="false">
             <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
@@ -2574,31 +2603,31 @@
           <div class="kbd-studio">
             <div class="kbd-rail" aria-label="Keyboard shortcuts">
               <span class="ws-sidebar-title" style="margin-bottom: 6px;">Try a shortcut</span>
-              <button type="button" class="chord-row" data-chord="fill"><span>Fill Window</span><code>⌃⌥↩</code></button>
-              <button type="button" class="chord-row" data-chord="left"><span>Left Half</span><code>⌃⌥←</code></button>
-              <button type="button" class="chord-row" data-chord="right"><span>Right Half</span><code>⌃⌥→</code></button>
-              <button type="button" class="chord-row" data-chord="top"><span>Top Half</span><code>⌃⌥↑</code></button>
-              <button type="button" class="chord-row" data-chord="bottom"><span>Bottom Half</span><code>⌃⌥↓</code></button>
-              <button type="button" class="chord-row" data-chord="center"><span>Center</span><code>⌃⌥C</code></button>
-              <button type="button" class="chord-row" data-chord="next"><span>Next Display</span><code>⌃⌥N</code></button>
-              <button type="button" class="chord-row" data-chord="undo"><span>Undo Last Snap</span><code>⌃⌥Z</code></button>
-              <p class="ws-sidebar-note">On Windows, hold <span class="kbd">Ctrl</span> <span class="kbd">Alt</span> with the same keys. The preview shows the macOS set.</p>
+              <button type="button" class="chord-row" data-chord="fill"><span>Fill Window</span><code>Ctrl+Alt+Enter</code></button>
+              <button type="button" class="chord-row" data-chord="left"><span>Left Half</span><code>Ctrl+Alt+←</code></button>
+              <button type="button" class="chord-row" data-chord="right"><span>Right Half</span><code>Ctrl+Alt+→</code></button>
+              <button type="button" class="chord-row" data-chord="top"><span>Top Half</span><code>Ctrl+Alt+↑</code></button>
+              <button type="button" class="chord-row" data-chord="bottom"><span>Bottom Half</span><code>Ctrl+Alt+↓</code></button>
+              <button type="button" class="chord-row" data-chord="center"><span>Center</span><code>Ctrl+Alt+C</code></button>
+              <button type="button" class="chord-row" data-chord="next"><span>Next Display</span><code>Ctrl+Alt+N</code></button>
+              <button type="button" class="chord-row" data-chord="undo"><span>Undo Last Snap</span><code>Ctrl+Alt+Z</code></button>
+              <p class="ws-sidebar-note">The macOS app (coming soon) will use <span class="kbd">⌃</span> <span class="kbd">⌥</span> with the same keys.</p>
             </div>
 
             <div class="kbd-stage-wrap">
               <div class="mac-desktop kbd-desktop">
-                <div class="mac-menubar">
-                  <div class="mb-side"><span></span><span>Pages</span><span class="mb-dim">File</span><span class="mb-dim">Edit</span></div>
-                  <div class="mb-side"><span class="mb-dim" id="kbdDisplayName">Display 1</span></div>
-                </div>
+                <div class="kbd-desktop-chip"><span id="kbdDisplayName">Display 1</span></div>
 
-                <div class="wada-toast" id="kbdToast">Left Half · ⌃⌥←</div>
+                <div class="wada-toast" id="kbdToast">Left Half · Ctrl+Alt+←</div>
 
                 <div class="sim-win is-anim" id="kbdWin" style="left: 16%; top: 16%; width: 68%; height: 68%;">
                   <div class="sim-win-bar">
-                    <div class="tl-group"><span class="tl tl--r"></span><span class="tl tl--y"></span><span class="tl tl--g"></span></div>
                     <span class="sim-win-title">Weekend in Đà Lạt</span>
-                    <span style="width: 28px;"></span>
+                    <span class="win-controls" aria-hidden="true">
+                      <span class="wc"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"><path d="M1.5 5h7"/></svg></span>
+                      <span class="wc"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="1.6" y="1.6" width="6.8" height="6.8" rx="0.8"/></svg></span>
+                      <span class="wc wc--close"><svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"><path d="M2 2l6 6M8 2l-6 6"/></svg></span>
+                    </span>
                   </div>
                   <div class="sim-win-body doc-body">
                     <span class="doc-kicker">Personal · Spring</span>
@@ -2621,10 +2650,10 @@
 
       </div>
 
-      <div class="made-for" aria-label="Made for macOS and Windows">
-        <span class="made-for-label">Made for both desktops</span>
+      <div class="made-for" aria-label="Made for Windows">
+        <span class="made-for-label">Made for Windows</span>
         <ul>
-          <li><span class="made-for-dot" aria-hidden="true"></span>Native on macOS and Windows</li>
+          <li><span class="made-for-dot" aria-hidden="true"></span>Native Win32 app</li>
           <li><span class="made-for-dot" aria-hidden="true"></span>Follows light and dark</li>
           <li><span class="made-for-dot" aria-hidden="true"></span>English and Tiếng Việt</li>
         </ul>
@@ -2650,7 +2679,7 @@
             <path d="M3 9h18" />
           </svg>
           <h3>The apps you use.</h3>
-          <p>Finder, Safari, Word, File Explorer — if it has a window, Wada Snap can put it where you want it.</p>
+          <p>Explorer, Chrome, Word, Visual Studio Code — if it has a window, Wada Snap can put it where you want it.</p>
         </article>
 
         <article class="reason">
@@ -2659,7 +2688,7 @@
             <path d="M8 9h8M8 13h5" />
           </svg>
           <h3>Nothing to learn.</h3>
-          <p>It waits in your menu bar on Mac or the notification area on Windows, and appears only when you drag a window. No Dock icon, no account, no setup screens.</p>
+          <p>It waits in the notification area and appears only when you drag a window. No account, no setup screens, nothing to learn.</p>
         </article>
 
         <article class="reason">
@@ -2674,14 +2703,14 @@
     </section>
 
     <!-- ================================================================
-         4. DUAL INSTALL: MACOS + WINDOWS, THEN BUILD FROM SOURCE
+         4. INSTALL: WINDOWS NOW, MACOS COMING SOON
     ================================================================= -->
     <section class="section reveal" id="install">
       <div class="section-head">
         <div>
           <span class="eyebrow">Get Wada Snap</span>
-          <h2 class="section-title">Two platforms. One drag. Done.</h2>
-          <p class="section-sub">Native on macOS and Windows. Each build is unsigned, so each platform may ask for one confirmation the first time.</p>
+          <h2 class="section-title">Windows today. macOS soon.</h2>
+          <p class="section-sub">The Windows build is ready to download. The macOS app is in development and will be announced on Releases.</p>
         </div>
       </div>
 
@@ -2691,34 +2720,6 @@
             <div class="install-top">
               <div>
                 <span class="eyebrow" style="margin-bottom:4px;">Direct release</span>
-                <h3>Wada Snap 0.3.0</h3>
-              </div>
-              <span class="pill-tag">macOS 14+ · ARM64</span>
-            </div>
-
-            <ol class="install-steps">
-              <li><span>Download the DMG or ZIP.</span>Open it when it finishes.</li>
-              <li><span>Drag Wada Snap to Applications.</span>Then open it from there.</li>
-              <li><span>Allow Accessibility when asked.</span>That is what lets Wada Snap move windows. If macOS also asks for Input Monitoring, allow that too — nothing leaves your Mac.</li>
-            </ol>
-
-            <p class="install-note">This build is unsigned, so macOS may ask you to right-click → <strong>Open</strong> the first time. Requires an Apple Silicon Mac (M1 or newer) and macOS 14 Sonoma or later.</p>
-          </div>
-
-          <div class="install-download">
-            <a href="https://github.com/xleotranx/wada-pane/releases/latest" class="btn btn--primary btn--lg">
-              Download for Mac <span class="arr">→</span>
-            </a>
-            <a href="https://github.com/xleotranx/wada-pane/releases/latest" class="zip-link">Prefer a ZIP? Get it from Releases</a>
-            <span class="download-meta">Version 0.3.0 · Apple Silicon (arm64) · macOS 14+</span>
-          </div>
-        </article>
-
-        <article class="install-card install-card--primary">
-          <div class="install-main">
-            <div class="install-top">
-              <div>
-                <span class="eyebrow" style="margin-bottom:4px;">New in 0.3.0</span>
                 <h3>Wada Snap 0.3.0</h3>
               </div>
               <span class="pill-tag">Windows 10/11 · x64</span>
@@ -2741,14 +2742,50 @@
             <span class="download-meta">Version 0.3.0 · Windows 10/11 · x64 · Unsigned</span>
           </div>
         </article>
+
+        <article class="install-card">
+          <div class="install-main">
+            <div class="install-top">
+              <div>
+                <span class="eyebrow" style="margin-bottom:4px;">Coming soon</span>
+                <h3>Wada Snap for Mac</h3>
+              </div>
+              <span class="pill-tag">macOS 14+ · ARM64</span>
+            </div>
+
+            <p class="install-note" style="margin-top:0;">The macOS app is in development. It will keep the same drag-to-snap tray and layout editor, ask for Accessibility permission on first launch, and ship as an unsigned DMG and ZIP when it is ready.</p>
+            <p class="install-note">The source builds today if you want to try it early — see <strong>Build from source</strong> below.</p>
+          </div>
+
+          <div class="install-download">
+            <a href="https://github.com/xleotranx/wada-pane" class="btn btn--secondary btn--lg">
+              Watch for the macOS release <span class="arr">→</span>
+            </a>
+            <span class="download-meta">Not released yet · announced on Releases</span>
+          </div>
+        </article>
       </div>
 
       <details class="dev-details">
         <summary>For developers: build from source</summary>
-        <p class="dev-note">Clone once, then pick your platform. Both builds need Git, CMake 3.16+, and the <strong>wada-c</strong> submodule — the commands below fetch it. On Windows the helper script also needs <strong>LLVM-MinGW</strong> (UCRT, x86_64) and <strong>Ninja</strong> on <code>PATH</code>.</p>
+        <p class="dev-note">Clone once, then pick your platform. The Windows build needs Git, CMake 3.16+, <strong>LLVM-MinGW</strong> (UCRT, x86_64) and <strong>Ninja</strong> on <code>PATH</code>. The macOS source also builds, but it is not shipped yet. Both need the <strong>wada-c</strong> submodule — the commands below fetch it.</p>
         <div class="dev-platforms">
           <div class="dev-platform">
-            <span class="dev-platform-label">macOS</span>
+            <span class="dev-platform-label">Windows · PowerShell</span>
+            <div class="copy-code-wrap">
+              <button type="button" class="copy-btn" id="copyBuildWinBtn" data-copy="buildWinCode">Copy</button>
+              <div class="cli-box" id="buildWinCode" style="padding: 16px; line-height: 1.75;">
+                <div>git clone https://github.com/xleotranx/wada-pane.git</div>
+                <div>cd wada-pane</div>
+                <div>git submodule update --init --recursive</div>
+                <div>.\scripts\build-windows.ps1 -Config Release -Test</div>
+                <div>Start-Process ".\build\win-release\Wada Snap.exe"</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="dev-platform">
+            <span class="dev-platform-label">macOS · in development</span>
             <div class="copy-code-wrap">
               <button type="button" class="copy-btn" id="copyBuildBtn" data-copy="buildCode">Copy</button>
               <div class="cli-box" id="buildCode" style="padding: 16px; line-height: 1.75;">
@@ -2764,20 +2801,6 @@
               </div>
             </div>
           </div>
-
-          <div class="dev-platform">
-            <span class="dev-platform-label">Windows · PowerShell</span>
-            <div class="copy-code-wrap">
-              <button type="button" class="copy-btn" id="copyBuildWinBtn" data-copy="buildWinCode">Copy</button>
-              <div class="cli-box" id="buildWinCode" style="padding: 16px; line-height: 1.75;">
-                <div>git clone https://github.com/xleotranx/wada-pane.git</div>
-                <div>cd wada-pane</div>
-                <div>git submodule update --init --recursive</div>
-                <div>.\scripts\build-windows.ps1 -Config Release -Test</div>
-                <div>Start-Process ".\build\win-release\Wada Snap.exe"</div>
-              </div>
-            </div>
-          </div>
         </div>
       </details>
     </section>
@@ -2790,24 +2813,24 @@
         <div>
           <span class="eyebrow">Common questions</span>
           <h2 class="section-title">Good to know.</h2>
-          <p class="section-sub">The short answers for macOS and Windows, before you download.</p>
+          <p class="section-sub">The short answers for Windows, and for the macOS app that is coming soon.</p>
         </div>
       </div>
 
       <div class="faq-grid">
         <details class="faq-card" open>
           <summary><span>Which computers does it work on?</span><span class="faq-plus">+</span></summary>
-          <div class="faq-body">An Apple Silicon Mac (M1 or newer) running macOS 14 Sonoma or later, or a 64-bit Windows 10 or Windows 11 PC. The Mac build is arm64 only; the Windows build is x64. There is no Intel Mac build.</div>
+          <div class="faq-body">Wada Snap runs on 64-bit Windows 10 and Windows 11 today. The macOS app (Apple Silicon, macOS 14+) is in development — the first macOS build will be announced on the Releases page.</div>
         </details>
 
         <details class="faq-card">
           <summary><span>How do I install it?</span><span class="faq-plus">+</span></summary>
-          <div class="faq-body">On Mac, open the DMG or ZIP, drag Wada Snap to Applications, and open it. On Windows, extract the ZIP anywhere and run Wada Snap.exe. Both builds are unsigned: on Mac you may need to right-click → Open, and on Windows SmartScreen may ask for More info → Run anyway.</div>
+          <div class="faq-body">On Windows, download the ZIP from Releases, extract it anywhere, and run Wada Snap.exe. SmartScreen may ask for More info → Run anyway because the build is unsigned. There is no macOS download yet.</div>
         </details>
 
         <details class="faq-card">
           <summary><span>Why does the Mac version need permission?</span><span class="faq-plus">+</span></summary>
-          <div class="faq-body">macOS requires Accessibility permission for any app that moves windows in other apps. Wada Snap uses it only to arrange your windows, and nothing leaves your Mac. Some Macs may also ask for Input Monitoring — allow it if they do. Windows does not need either permission.</div>
+          <div class="faq-body">When it ships, macOS will require Accessibility permission for any app that moves windows in other apps — that is Apple's rule, not a Wada Snap request. Wada Snap will use it only to arrange your windows, and nothing leaves your Mac. Some Macs may also ask for Input Monitoring.</div>
         </details>
 
         <details class="faq-card">
@@ -2817,12 +2840,12 @@
 
         <details class="faq-card">
           <summary><span>Is it signed, and does it update itself?</span><span class="faq-plus">+</span></summary>
-          <div class="faq-body">Neither build is signed yet, and there is no auto-update. New versions arrive on the Releases page; download and replace the old app yourself. Expect the unsigned-build prompt the first time.</div>
+          <div class="faq-body">The Windows build is unsigned, and there is no auto-update. New versions arrive on the Releases page; download and replace Wada Snap.exe yourself. The macOS build will also be unsigned when it ships. Expect the unsigned-build prompt the first time.</div>
         </details>
 
         <details class="faq-card">
           <summary><span>How do I uninstall it?</span><span class="faq-plus">+</span></summary>
-          <div class="faq-body">On Mac, quit Wada Snap from the menu bar and drag it from Applications to the Trash. On Windows, quit it from the notification area and delete Wada Snap.exe. Your layouts stay in ~/Library/Application Support/Wada Snap on Mac or %LOCALAPPDATA%\Wada Snap on Windows; remove that folder too if you want the settings gone.</div>
+          <div class="faq-body">Quit Wada Snap from the notification area, then delete Wada Snap.exe. Your layouts stay in %LOCALAPPDATA%\Wada Snap; remove that folder too if you want the settings gone. macOS uninstall steps will be published when that build ships.</div>
         </details>
 
         <details class="faq-card">
@@ -2842,20 +2865,20 @@
 
         <details class="faq-card">
           <summary><span>Do Mac and Windows share my layouts?</span><span class="faq-plus">+</span></summary>
-          <div class="faq-body">Not automatically. Each computer keeps its own local database, and there is no account or sync service between them. The same layout tools are on both platforms.</div>
+          <div class="faq-body">There is no macOS build yet. When it ships, each computer will keep its own local database with no account or sync service between them; layouts can be moved with Export and Import.</div>
         </details>
       </div>
     </section>
 
     <section class="cta-banner reveal">
       <div>
-        <span class="eyebrow" style="color: #60aeff;">Wada Labs · macOS + Windows</span>
+        <span class="eyebrow" style="color: #60aeff;">Wada Labs · Windows · Mac version coming soon</span>
         <h2>A calmer desktop starts with one drag.</h2>
-        <p>Lives in your menu bar or notification area. Works with the apps you use. Stays on your computer.</p>
+        <p>Lives in your notification area. Works with the apps you use. Stays on your computer. The macOS app is in development.</p>
       </div>
       <div style="display:flex; gap:12px; flex-wrap:wrap;">
-        <a href="https://github.com/xleotranx/wada-pane/releases/latest" class="btn btn--primary btn--lg">Download for Mac <span class="arr">→</span></a>
-        <a href="https://github.com/xleotranx/wada-pane/releases/latest" class="btn btn--secondary btn--lg" style="background:rgba(255,255,255,0.08); color:#fff; border-color:rgba(255,255,255,0.2);">Download for Windows</a>
+        <a href="https://github.com/xleotranx/wada-pane/releases/latest" class="btn btn--primary btn--lg">Download for Windows <span class="arr">→</span></a>
+        <a href="#studio" class="btn btn--secondary btn--lg" style="background:rgba(255,255,255,0.08); color:#fff; border-color:rgba(255,255,255,0.2);">See it work</a>
       </div>
     </section>
   </main>
@@ -2864,7 +2887,7 @@
     <div class="container footer-row">
       <div style="display:flex; align-items:center; gap:10px;">
         <strong style="color:var(--ink);">Wada Snap</strong>
-        <span>· A quiet window manager for macOS and Windows by Wada Labs</span>
+        <span>· A quiet window manager for Windows by Wada Labs · macOS coming soon</span>
       </div>
       <div class="footer-links">
         <a href="#studio">Try it</a>
@@ -3357,12 +3380,12 @@
       const chordBtns = document.querySelectorAll('.chord-row');
 
       const CHORDS = {
-        fill:   { l: 2, t: 9, w: 96, h: 86, msg: 'Fill Window · ⌃⌥↩' },
-        left:   { l: 2, t: 9, w: 47, h: 86, msg: 'Left Half · ⌃⌥←' },
-        right:  { l: 51, t: 9, w: 47, h: 86, msg: 'Right Half · ⌃⌥→' },
-        top:    { l: 2, t: 9, w: 96, h: 42, msg: 'Top Half · ⌃⌥↑' },
-        bottom: { l: 2, t: 53, w: 96, h: 42, msg: 'Bottom Half · ⌃⌥↓' },
-        center: { l: 16, t: 16, w: 68, h: 68, msg: 'Centered · ⌃⌥C' }
+        fill:   { l: 2, t: 9, w: 96, h: 86, msg: 'Fill Window · Ctrl+Alt+Enter' },
+        left:   { l: 2, t: 9, w: 47, h: 86, msg: 'Left Half · Ctrl+Alt+←' },
+        right:  { l: 51, t: 9, w: 47, h: 86, msg: 'Right Half · Ctrl+Alt+→' },
+        top:    { l: 2, t: 9, w: 96, h: 42, msg: 'Top Half · Ctrl+Alt+↑' },
+        bottom: { l: 2, t: 53, w: 96, h: 42, msg: 'Bottom Half · Ctrl+Alt+↓' },
+        center: { l: 16, t: 16, w: 68, h: 68, msg: 'Centered · Ctrl+Alt+C' }
       };
       let hist = [{ l: 16, t: 16, w: 68, h: 68 }];
       let dispIdx = 1;
@@ -3388,7 +3411,7 @@
           if (c === 'undo') {
             if (hist.length > 1) hist.pop();
             setKbdFrame(hist[hist.length - 1]);
-            flashToast('Undo Last Snap · ⌃⌥Z');
+            flashToast('Undo Last Snap · Ctrl+Alt+Z');
             return;
           }
           if (c === 'next') {
@@ -3396,7 +3419,7 @@
             kbdDisp.textContent = dispIdx === 1 ? 'Display 1' : 'Display 2';
             kbdWin.style.transform = 'scale(0.95)';
             setTimeout(() => { kbdWin.style.transform = ''; }, 220);
-            flashToast(`Moved to Display ${dispIdx} · ⌃⌥N`);
+            flashToast(`Moved to Display ${dispIdx} · Ctrl+Alt+N`);
             return;
           }
           const f = CHORDS[c];
