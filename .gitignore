@@ -12,3 +12,28 @@ dist/
 *.db-wal
 *.db-shm
 wada.lock
+
+# CMake output outside build/ and IDE state
+out/
+cmake-build-*/
+CMakeUserPresets.json
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.sdf
+compile_commands.json
+
+# Windows build artifacts
+*.exe
+*.dll
+*.lib
+*.pdb
+*.ilk
+*.obj
+*.exp
+*.zip
+
+# GitHub Pages staging
+_site/

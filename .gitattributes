@@ -1,0 +1,18 @@
+# Normalize line endings on checkout; scripts and sources stay LF so the
+# macOS/Linux build scripts keep working from a Windows checkout.
+* text=auto
+
+*.c text eol=lf
+*.h text eol=lf
+*.m text eol=lf
+*.sh text eol=lf
+*.ps1 text eol=crlf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+
+*.icns binary
+*.png binary
+*.jpg binary
+*.zip binary
+*.dmg binary

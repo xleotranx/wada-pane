@@ -1,0 +1,81 @@
+name: Bug report
+description: Report something that does not work as expected.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please fill in as much as you can — it makes the difference between a quick fix and a round of questions.
+
+  - type: input
+    id: version
+    attributes:
+      label: Wada Snap version
+      description: Shown on the release you downloaded, or run with `--doctor`.
+      placeholder: "0.3.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - macOS 14+ (Apple Silicon)
+        - Windows 11 (x64)
+        - Windows 10 (x64)
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: What did you do, in order?
+      placeholder: |
+        1. Open two Finder windows
+        2. Drag one to the top of the screen
+        3. Drop it on the Middle Third zone
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+      description: What happened instead? Include a screenshot or short screen recording if the tray, overlay, or settings window looks wrong.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: environment
+    attributes:
+      label: Environment
+      options:
+        - label: macOS Accessibility permission is granted (Settings → Privacy & Security → Accessibility)
+        - label: Wada Snap is running as administrator (Windows, only if the affected window belongs to an elevated app)
+        - label: I am running the latest release
+
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Diagnostic output
+      description: |
+        Paste the output of `--doctor` when the problem involves displays, snapping targets, or storage.
+        macOS: `"/Applications/Wada Snap.app/Contents/MacOS/Wada Snap" --doctor`
+        Windows: `"C:\path\to\Wada Snap.exe" --doctor` from a terminal.
+      render: text
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Display setup (one or more monitors, scaled resolution), multiple Spaces/desktops, or other details that might matter.

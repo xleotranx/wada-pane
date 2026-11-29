@@ -1,0 +1,163 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and publish (for example v0.3.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    name: macOS arm64
+    runs-on: macos-latest
+    steps:
+      - name: Check out (with submodules)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          submodules: recursive
+
+      - name: Build, test, and package
+        run: ./scripts/package-macos.sh
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
+
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    steps:
+      - name: Check out (with submodules)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          submodules: recursive
+
+      - name: Install LLVM-MinGW
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "20261117"
+          $archive = "llvm-mingw-$version-ucrt-x86_64.zip"
+          $url = "https://github.com/mstorsjo/llvm-mingw/releases/download/$version/$archive"
+          $zip = Join-Path $env:RUNNER_TEMP $archive
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $env:RUNNER_TEMP
+          "LLVM_MINGW=$env:RUNNER_TEMP\llvm-mingw-$version-ucrt-x86_64" >> $env:GITHUB_ENV
+
+      - name: Build and test
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:LLVM_MINGW\bin;$env:PATH"
+          .\scripts\build-windows.ps1 -Config Release -Test
+
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $projectLine = Select-String -Path CMakeLists.txt -Pattern '^project\(wada_pane VERSION ([0-9]+\.[0-9]+\.[0-9]+)'
+          if (-not $projectLine) { throw "Cannot read the version from CMakeLists.txt" }
+          $version = $projectLine.Matches[0].Groups[1].Value
+          $stage = "build/package"
+          New-Item -ItemType Directory -Force $stage, dist | Out-Null
+          Copy-Item "build/win-release/Wada Snap.exe", LICENSE, README.md, THIRD_PARTY_NOTICES.md -Destination $stage
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/Wada-Snap-$version-win64.zip" -Force
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub release
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          version="${tag#v}"
+
+          # The tag and the project version must agree, or macOS and Windows
+          # build different versions into one release.
+          project_version="$(sed -n 's/^project(wada_pane VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt | head -n 1)"
+          if [ "$project_version" != "$version" ]; then
+            echo "::error::Tag $tag does not match CMake project version $project_version"
+            exit 1
+          fi
+
+          notes="$(mktemp)"
+          awk -v ver="$version" '
+            $0 ~ "^## \\[" ver "\\]" { grab = 1; next }
+            grab && /^## \[/ { grab = 0 }
+            grab { print }
+          ' CHANGELOG.md > "$notes"
+          if [ ! -s "$notes" ]; then
+            echo "No CHANGELOG.md section for $version; falling back to generated notes."
+            rm -f "$notes"
+            generate=1
+          fi
+
+          ( cd dist && sha256sum *.zip *.dmg > SHA256SUMS.txt )
+          ls -l dist
+          if [ -z "${generate:-}" ]; then
+            {
+              echo
+              echo "### Downloads"
+              echo
+              echo "| File | Checksum (SHA-256) |"
+              echo "| --- | --- |"
+              while read -r sum file; do
+                echo "| \`$file\` | \`$sum\` |"
+              done < dist/SHA256SUMS.txt
+            } >> "$notes"
+          fi
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+            if [ -n "${generate:-}" ]; then
+              gh release edit "$tag" --title "Wada Snap $version" --latest
+            else
+              gh release edit "$tag" --title "Wada Snap $version" --notes-file "$notes" --latest
+            fi
+          else
+            if [ -n "${generate:-}" ]; then
+              gh release create "$tag" dist/* --title "Wada Snap $version" --generate-notes --latest
+            else
+              gh release create "$tag" dist/* --title "Wada Snap $version" --notes-file "$notes" --latest
+            fi
+          fi

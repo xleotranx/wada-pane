@@ -1,14 +1,24 @@
 # Changelog
 
-Notable changes, newest first. Wada Snap is pre-1.0: a minor bump may remove
-behaviour, and this one does.
+Notable changes, newest first. Wada Snap is pre-1.0, so a minor release may
+still remove or reshape behaviour.
 
-## [Unreleased]
+## [0.3.0] - 2026-11-30
+
+First public release, and the first native Windows build. The shared platform
+now lives in the `wada-c` submodule instead of being vendored in this
+repository.
 
 ### Added
-- `--preview-tray`: the drag tray on screen without a drag, following the mouse
-  for hover and the drop target. No permissions needed, so a fresh unsigned
-  build can be checked straight away.
+- **Native Windows app** (Windows 10/11, x64): the same drag-to-snap tray, layout
+  editor, keyboard shortcuts, undo, and JSON transfer as macOS, in a single
+  portable executable with no installer and no permissions to grant. It follows
+  the system light/dark theme and the system language (English or Tiếng Việt),
+  and adds **Workspaces**: save the current arrangement of windows, restore it
+  later, and optionally relaunch the apps that were closed.
+- `--preview-tray` on both platforms: the drag tray on screen without a drag,
+  following the mouse for hover and the drop target. No permissions needed, so
+  a fresh unsigned build can be checked straight away.
 
 ### Changed
 - Settings is one window: the tray is a list on the left and the selected
@@ -32,10 +42,12 @@ behaviour, and this one does.
   draws one. A hovered (or selected) zone shows a × at its top-right that
   removes it, replacing the separate Delete zone button. The editor's cursor
   no longer flickers between hand and arrow over zone edges.
-- Light/dark and English/Tiếng Việt follow macOS. The Theme and Language
-  settings are gone; pick a per-app language in System Settings if needed.
-- The menu bar is Undo Last Snap, Pause Snapping, Settings…, Quit. Settings…
-  opens General while a permission is missing.
+- Light/dark and English/Tiếng Việt follow the system on both platforms. The
+  Theme and Language settings are gone; on macOS, pick a per-app language in
+  System Settings if needed.
+- The macOS menu bar is Undo Last Snap, Pause Snapping, Settings…, Quit.
+  Settings… opens General while a permission is missing. On Windows the tray
+  menu adds Workspaces beside the same actions.
 - Click a tray row to edit it. The pencil button and the zone count under each
   name are gone, and the remove button stays quiet until the row is hovered.
 - Shortcut labels are short (Fill, Halves, Center, Next Display, Undo) under a
@@ -43,10 +55,14 @@ behaviour, and this one does.
   foot of General instead of an Advanced section.
 - The drag tray draws zones straight on the glass: no box around each layout,
   and idle zones read as available instead of disabled.
+- The shared platform (core, SQLite provider, i18n, instance lock, vendored CUI)
+  moved to the [wada-c](https://github.com/xleotranx/wada-c) submodule. A build
+  needs `git submodule update --init --recursive` once, or
+  `-DWADA_C_DIR=<path>`.
 
 ### Removed
-- Window Groups (Save, Restore and Delete in the menu bar). Saved groups stay
-  in the database untouched.
+- Window Groups are no longer in the macOS menu bar (Windows has them as
+  Workspaces). Saved groups stay in the database untouched.
 - The Quick Snap submenu, which repeated the keyboard shortcuts.
 - The Permissions… menu item; Settings… covers it.
 - 86 unused translation strings left over from removed features.
@@ -54,6 +70,16 @@ behaviour, and this one does.
 ### Fixed
 - The tray and toasts had square bottom corners and a rectangular shadow under
   a rounded top. Both are now rounded all the way round.
+- The tray now stops at the eight layouts the drag overlay can draw, with a
+  notice instead of layouts that never appeared.
+- Restoring a workspace no longer guesses between two windows with the same app
+  and title, and now handles minimized windows and up to 256 windows instead of
+  launching a second copy of an app.
+- A click within 25 ms of a drop no longer cancels the pending snap.
+- After a rear layout is brought forward by hovering its tab, the two layouts no
+  longer swap back and forth under the pointer.
+- Export, import, and reload on both platforms no longer risk the stack or wipe
+  live settings when a read fails.
 
 ## [0.2.0] - 2025-11-26
 
