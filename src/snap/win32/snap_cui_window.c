@@ -456,6 +456,9 @@ snap_cui_window *snap_cui_window_create(const char *title,
         wc.lpfnWndProc = cui_wnd_proc;
         wc.hInstance = GetModuleHandleW(NULL);
         wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+        /* Must match the icon resource in wada_snap.rc. */
+        wc.hIcon = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(101));
+        wc.hIconSm = LoadIconW(wc.hInstance, MAKEINTRESOURCEW(101));
         wc.lpszClassName = kCuiWndClass;
         RegisterClassExW(&wc);
         g_cui_class_reg = true;

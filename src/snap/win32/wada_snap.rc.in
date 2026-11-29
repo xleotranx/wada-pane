@@ -1,0 +1,34 @@
+1 24 "@WADA_SNAP_MANIFEST@"
+
+/* Application icon; the first icon resource is what Explorer shows. Keep the
+ * ID in sync with snap_cui_window.c. */
+101 ICON "@WADA_SNAP_ICON_ICO@"
+
+1 VERSIONINFO
+FILEVERSION @WADA_SNAP_FILEVERSION@
+PRODUCTVERSION @WADA_SNAP_FILEVERSION@
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "Wada Labs"
+            VALUE "FileDescription", "Wada Snap"
+            VALUE "FileVersion", "@WADA_SNAP_VERSION@"
+            VALUE "InternalName", "wada_snap"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Wada Labs. MIT License."
+            VALUE "OriginalFilename", "Wada Snap.exe"
+            VALUE "ProductName", "Wada Snap"
+            VALUE "ProductVersion", "@WADA_SNAP_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

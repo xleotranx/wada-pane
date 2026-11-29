@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(wada_pane C)
+project(wada_pane VERSION 0.3.0 LANGUAGES C)
 
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -59,7 +59,7 @@ endif()
 # ---------------------------------------------------------------------------
 if(APPLE AND WADA_BUILD_SNAP)
     set(WADA_SNAP_BUNDLE_ID "dev.wadalabs.wada-snap" CACHE STRING "Bundle identifier for Wada Snap")
-    set(WADA_SNAP_VERSION "0.2.0")
+    set(WADA_SNAP_VERSION "${PROJECT_VERSION}")
     set(WADA_SNAP_PLIST "${CMAKE_CURRENT_BINARY_DIR}/WadaSnap-Info.plist")
     configure_file(src/snap/macos/Info.plist.in "${WADA_SNAP_PLIST}" @ONLY)
 
@@ -110,7 +110,15 @@ if(APPLE AND WADA_BUILD_SNAP)
         "-framework ServiceManagement"
     )
 elseif(WIN32 AND WADA_BUILD_SNAP)
-    set(WADA_SNAP_VERSION "0.2.0")
+    set(WADA_SNAP_VERSION "${PROJECT_VERSION}")
+    set(WADA_SNAP_FILEVERSION
+        "${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
+    set(WADA_SNAP_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/src/snap/win32/wada_snap.manifest")
+    set(WADA_SNAP_ICON_ICO "${CMAKE_CURRENT_SOURCE_DIR}/src/snap/win32/app.ico")
+    configure_file(
+        src/snap/win32/wada_snap.rc.in
+        "${CMAKE_CURRENT_BINARY_DIR}/wada_snap.rc"
+        @ONLY)
 
     add_library(wada_snap_storage STATIC
         src/snap/win32/snap_storage.c
@@ -135,7 +143,7 @@ elseif(WIN32 AND WADA_BUILD_SNAP)
         src/snap/win32/snap_preview.c
         src/snap/win32/snap_settings.c
         src/snap/win32/snap_settings_canvas.c
-        src/snap/win32/wada_snap.rc
+        "${CMAKE_CURRENT_BINARY_DIR}/wada_snap.rc"
     )
     set_target_properties(wada_snap PROPERTIES
         OUTPUT_NAME "Wada Snap"
@@ -157,6 +165,9 @@ elseif(WIN32 AND WADA_BUILD_SNAP)
         wada_snap_core
         wada_snap_storage
         wada_runtime
+        # GetFileVersionInfoW / VerQueryValueW live in version.dll; MSVC and
+        # MinGW both resolve the bare name to the import library.
+        version
     )
 endif()
 

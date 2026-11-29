@@ -12,8 +12,8 @@ DIST_DIR="${DIST_DIR:-$ROOT_DIR/dist}"
 ARCH="${ARCH:-arm64}"
 DEPLOY_TARGET="${DEPLOY_TARGET:-14.0}"
 
-VERSION="$(sed -n 's/.*set(WADA_SNAP_VERSION "\([^"]*\)").*/\1/p' "$ROOT_DIR/CMakeLists.txt" | head -n 1)"
-VERSION="${VERSION:-0.1.0}"
+VERSION="$(sed -n 's/^project(wada_pane VERSION \([0-9][0-9.]*\).*/\1/p' "$ROOT_DIR/CMakeLists.txt" | head -n 1)"
+VERSION="${VERSION:-0.3.0}"
 
 echo "==> Configuring Release build (Wada Snap ${VERSION}, ${ARCH}, macOS ${DEPLOY_TARGET}+)"
 cmake -S "$ROOT_DIR" -B "$BUILD_DIR" \
