@@ -30,7 +30,7 @@ static void make_env(snap_display displays[2], snap_layout_set *layouts, snap_tr
 
 static void test_content_drag_and_resize_gated(void) {
     snap_display displays[2];
-    snap_layout_set layouts;
+    static snap_layout_set layouts;
     snap_tray_config tray;
     make_env(displays, &layouts, &tray);
 
@@ -67,7 +67,7 @@ static void test_content_drag_and_resize_gated(void) {
 
 static void test_valid_drag_display_crossing_and_dwell(void) {
     snap_display displays[2];
-    snap_layout_set layouts;
+    static snap_layout_set layouts;
     snap_tray_config tray;
     make_env(displays, &layouts, &tray);
 
@@ -128,7 +128,7 @@ static void test_valid_drag_display_crossing_and_dwell(void) {
 
 static void test_timeout_cancellation(void) {
     snap_display displays[2];
-    snap_layout_set layouts;
+    static snap_layout_set layouts;
     snap_tray_config tray;
     make_env(displays, &layouts, &tray);
 
@@ -141,7 +141,7 @@ static void test_timeout_cancellation(void) {
 
 static void test_release_outside_and_mismatch_rejected(void) {
     snap_display displays[2];
-    snap_layout_set layouts;
+    static snap_layout_set layouts;
     snap_tray_config tray;
     make_env(displays, &layouts, &tray);
 
@@ -184,7 +184,7 @@ static void test_release_outside_and_mismatch_rejected(void) {
  * heading for the top does, and going well back down hides it again. */
 static void test_tray_reveals_near_top_only(void) {
     snap_display displays[2];
-    snap_layout_set layouts;
+    static snap_layout_set layouts;
     snap_tray_config tray;
     make_env(displays, &layouts, &tray);
 
@@ -244,7 +244,7 @@ static void test_tray_reveals_near_top_only(void) {
  * back; leaving the tabs and returning does. */
 static void test_dwell_does_not_flip_back(void) {
     snap_display displays[2];
-    snap_layout_set layouts;
+    static snap_layout_set layouts;
     snap_tray_config tray;
     make_env(displays, &layouts, &tray);
 

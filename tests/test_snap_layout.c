@@ -6,7 +6,7 @@
 #include <string.h>
 
 static void test_builtins_and_validation(void) {
-    snap_layout_set set;
+    static snap_layout_set set;
     snap_layout_set_init_defaults(&set);
     assert(set.count == 2);
     assert(snap_layout_validate(&set.items[0], NULL) == WADA_OK);
@@ -63,7 +63,7 @@ static void test_odd_display_and_negative_origins(void) {
 }
 
 static void test_tray_geometry_and_delete_cleanup(void) {
-    snap_layout_set set;
+    static snap_layout_set set;
     snap_layout_set_init_defaults(&set);
     snap_tray_config tray;
     snap_tray_config_init_defaults(&tray);
@@ -112,7 +112,7 @@ static void test_tray_geometry_and_delete_cleanup(void) {
 }
 
 static void test_free_zone_and_stack_editing(void) {
-    snap_layout_set set;
+    static snap_layout_set set;
     snap_layout_set_init_defaults(&set);
     assert(snap_layout_set_duplicate(&set, SNAP_BUILTIN_SPLIT_ID, "custom.ed", "Editor", NULL) == WADA_OK);
     snap_layout *lay = &set.items[2];
@@ -150,7 +150,7 @@ static void test_free_zone_and_stack_editing(void) {
 }
 
 static void test_tray_flatten_and_round_trip(void) {
-    snap_layout_set set;
+    static snap_layout_set set;
     snap_layout_set_init_defaults(&set);
 
     snap_layout custom;
